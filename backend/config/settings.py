@@ -36,9 +36,13 @@ class Settings:
         if os.getenv("SESSION_COOKIE_SECURE") is None
         else os.getenv("SESSION_COOKIE_SECURE", "").strip().lower() == "true"
     )
+    SESSION_COOKIE_SAMESITE: str | None = (
+        os.getenv("SESSION_COOKIE_SAMESITE", "").strip() or None
+    )
     AUTH_REQUIRED: bool = (
         os.getenv("AUTH_REQUIRED", "true").strip().lower() == "true"
     )
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip()
     AUTH_DB_PATH: str = os.getenv(
         "AUTH_DB_PATH", str(BASE_DIR / "data" / "briefready.db")
     ).strip()

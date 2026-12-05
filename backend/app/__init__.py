@@ -6,6 +6,7 @@ from flask import Flask, jsonify, request, session
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.routes import analyses_bp, analyze_bp, auth_bp, health_bp
 from app.services import AnalysesService, AnalysisService, GeminiClient
@@ -49,9 +50,11 @@ def create_app(
     ratelimit_storage_uri: str | None = None,
     auth_required: bool | None = None,
     auth_db_path: str | None = None,
+    database_url: str | None = None,
     flask_env: str | None = None,
     secret_key: str | None = None,
     session_cookie_secure: bool | None = None,
+    session_cookie_samesite: str | None = None,
 ) -> Flask:
     """Create and configure the Flask application."""
     effective_env = (
@@ -67,11 +70,19 @@ def create_app(
     else:
         cookie_secure = effective_env == "production"
 
+    if session_cookie_samesite is not None:
+        cookie_samesite = session_cookie_samesite
+    elif settings.SESSION_COOKIE_SAMESITE is not None:
+        cookie_samesite = settings.SESSION_COOKIE_SAMESITE
+    else:
+        cookie_samesite = "Lax"
+
     app = Flask(__name__)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.secret_key = resolved_secret
     app.config["MAX_CONTENT_LENGTH"] = settings.MAX_CONTENT_LENGTH
     app.config["SESSION_COOKIE_HTTPONLY"] = True
-    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SAMESITE"] = cookie_samesite
     app.config["SESSION_COOKIE_SECURE"] = cookie_secure
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=14)
     app.config["AUTH_REQUIRED"] = (
@@ -87,9 +98,18 @@ def create_app(
     client = gemini_client or GeminiClient()
     app.extensions["gemini_client"] = client
     app.extensions["analysis_service"] = AnalysisService(gemini_client=client)
+    effective_db_url = (
+        database_url
+        if database_url is not None
+        else ("" if auth_db_path is not None else settings.DATABASE_URL)
+    )
     db_path = auth_db_path or settings.AUTH_DB_PATH
-    app.extensions["auth_service"] = AuthService(db_path=db_path)
-    app.extensions["analyses_service"] = AnalysesService(db_path=db_path)
+    app.extensions["auth_service"] = AuthService(
+        db_path=db_path, database_url=effective_db_url
+    )
+    app.extensions["analyses_service"] = AnalysesService(
+        db_path=db_path, database_url=effective_db_url
+    )
 
     app.register_blueprint(health_bp)
     app.register_blueprint(auth_bp)
@@ -179,6 +199,19 @@ def create_app(
         app.view_functions["auth.change_password"]
     )
     app.extensions["limiter"] = limiter
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault(
+            "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
+        if effective_env == "production":
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
+        return response
 
     @app.errorhandler(429)
     def rate_limit_exceeded(_error):

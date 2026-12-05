@@ -1,28 +1,26 @@
 import json
-import sqlite3
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Optional
+
+from app.services.db import DatabaseBackend
 
 
 class AnalysesService:
-    """SQLite-backed per-user persistence for BriefReady analyses."""
+    """SQLite/PostgreSQL-backed per-user persistence for BriefReady analyses."""
 
-    def __init__(self, db_path: str) -> None:
-        self.db_path = db_path
-        if db_path != ":memory:":
-            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    def __init__(
+        self,
+        db_path: str | None = None,
+        database_url: str | None = None,
+    ) -> None:
+        self.db = DatabaseBackend(db_path=db_path, database_url=database_url)
+        self.db_path = self.db.db_path
+        self.dialect = self.db.dialect
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        return conn
-
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS analyses (
@@ -49,7 +47,7 @@ class AnalysesService:
             conn.commit()
 
     @staticmethod
-    def _row_to_record(row: sqlite3.Row) -> dict[str, Any]:
+    def _row_to_record(row: Any) -> dict[str, Any]:
         return {
             "id": row["id"],
             "createdAt": row["created_at"],
@@ -72,7 +70,7 @@ class AnalysesService:
         """Return paginated analyses owned strictly by user_id."""
         safe_limit = max(1, min(int(limit), 100))
         safe_offset = max(0, int(offset))
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             total_row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM analyses WHERE user_id = ?",
                 (user_id,),
@@ -92,7 +90,7 @@ class AnalysesService:
 
     def get_for_user(self, user_id: int, analysis_id: str) -> Optional[dict[str, Any]]:
         """Return a single analysis only if it belongs to user_id."""
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM analyses WHERE id = ? AND user_id = ?",
                 (analysis_id, user_id),
@@ -121,7 +119,7 @@ class AnalysesService:
         question_states = payload.get("questionStates")
         question_states = question_states if isinstance(question_states, dict) else {}
 
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO analyses (
@@ -155,7 +153,7 @@ class AnalysesService:
         self, user_id: int, analysis_id: str, updates: dict[str, Any]
     ) -> Optional[dict[str, Any]]:
         """Update mutable fields of an analysis only if owned by user_id."""
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             existing = conn.execute(
                 "SELECT * FROM analyses WHERE id = ? AND user_id = ?",
                 (analysis_id, user_id),
@@ -211,7 +209,7 @@ class AnalysesService:
 
     def delete_for_user(self, user_id: int, analysis_id: str) -> bool:
         """Delete a single analysis only if owned by user_id."""
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             cursor = conn.execute(
                 "DELETE FROM analyses WHERE id = ? AND user_id = ?",
                 (analysis_id, user_id),
@@ -221,7 +219,7 @@ class AnalysesService:
 
     def delete_all_for_user(self, user_id: int) -> int:
         """Delete all analyses belonging strictly to user_id."""
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             cursor = conn.execute(
                 "DELETE FROM analyses WHERE user_id = ?",
                 (user_id,),

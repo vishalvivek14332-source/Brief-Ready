@@ -17,6 +17,7 @@ Client project requests are often vague, omit critical delivery constraints (suc
 - [System Architecture](#system-architecture)
 - [Project Structure](#project-structure)
 - [Getting Started](#getting-started)
+- [Deploying to Render](#deploying-to-render)
 - [Environment Variables](#environment-variables)
 - [API Documentation](#api-documentation)
 - [Security and Responsible AI](#security-and-responsible-ai)
@@ -240,6 +241,31 @@ The React app runs on `http://localhost:5173` (Vite proxies `/api/*` requests to
 
 ---
 
+## Deploying to Render
+
+This repository includes a [`render.yaml`](render.yaml) Blueprint defining three resources:
+
+1. **`briefready-db` (Render PostgreSQL)** — Managed PostgreSQL database (`DATABASE_URL` injected into the backend).
+2. **`briefready-api` (Python Web Service, `rootDir: backend`)**
+   - **Build Command**: `pip install -r requirements.txt`
+   - **Start Command**: `gunicorn run:app --bind 0.0.0.0:$PORT --workers 2 --timeout 120`
+   - **Health Check Path**: `/api/health`
+3. **`briefready-web` (Static Site, `rootDir: frontend`)**
+   - **Build Command**: `npm install && npm run build`
+   - **Publish Directory**: `dist`
+   - **SPA Rewrite Rule**: `/*` → `/index.html` (also mirrored in `frontend/public/_redirects`)
+
+### Manual Render Dashboard Steps
+
+1. In Render, choose **New → Blueprint** and connect your GitHub repository.
+2. Set **`GEMINI_API_KEY`** on `briefready-api` (secret, `sync: false`).
+3. After both services receive their Render URLs:
+   - Set **`CORS_ORIGINS`** on `briefready-api` to your deployed frontend origin (e.g., `https://<your-frontend>.onrender.com`).
+   - Set **`VITE_API_BASE_URL`** on `briefready-web` to your deployed backend URL (e.g., `https://<your-backend>.onrender.com/api`) and trigger a frontend redeploy.
+4. For multi-worker rate limiting in production, optionally attach a Render Redis instance and set `RATELIMIT_STORAGE_URI` on `briefready-api`.
+
+---
+
 ## Environment Variables
 
 Configure `backend/.env` from `backend/.env.example`. Never commit `backend/.env` or expose real keys (it is excluded by `.gitignore`).
@@ -259,8 +285,11 @@ Configure `backend/.env` from `backend/.env.example`. Never commit `backend/.env
 | `FLASK_ENV` | `development` | `development` or `production` (`debug` disabled in production) |
 | `FLASK_SECRET_KEY` | *(empty in dev; 32+ chars required in prod)* | Flask session signing key (startup fails in prod if missing/weak) |
 | `SESSION_COOKIE_SECURE` | `true` in prod, `false` in dev | Marks session cookie `Secure` for HTTPS |
+| `SESSION_COOKIE_SAMESITE` | `None` in prod (HTTPS), `Lax` in dev | Enables cross-origin session cookies between Render frontend & backend |
 | `AUTH_REQUIRED` | `true` | Requires authenticated session for analysis endpoints |
-| `AUTH_DB_PATH` | `data/briefready.db` | SQLite database file path for `users` and `analyses` |
+| `DATABASE_URL` | *(empty locally; set in prod)* | PostgreSQL connection URL (Render injects this from `briefready-db`) |
+| `AUTH_DB_PATH` | `data/briefready.db` | Local SQLite database path when `DATABASE_URL` is unset |
+| `VITE_API_BASE_URL` | *(frontend; empty locally)* | Deployed backend API URL (e.g., `https://<backend>.onrender.com/api`) |
 | `PORT` | `5001` | Flask server port |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed CORS origins for `/api/*` |
 | `MIN_REQUEST_CHARS` | `15` | Minimum client request length |
@@ -317,7 +346,8 @@ BriefReady implements layered defences while clearly acknowledging its operation
 - **Input & Upload Validation**: Client requests are bounded to `15`–`20,000` characters on both frontend and backend; file uploads are restricted to UTF-8 `.txt` and `.md` files under `100 KB` with binary/control-character rejection.
 - **Production Secret Guard**: Application startup fails with `RuntimeError` if `FLASK_ENV=production` and `FLASK_SECRET_KEY` is missing, weak, or a placeholder.
 - **Evidence & Contradiction Safeguards**: Deterministic Python + Pydantic validation rejects fabricated quotations, ungrounded deliverables, and confirmed contradictory requirements.
-- **Deployment Note**: HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Content-Security-Policy`, `Referrer-Policy`) are not emitted by Flask directly and should be configured at your reverse proxy before public production deployment.
+- **Security Headers & Proxy Support**: Flask applies `ProxyFix` for reverse-proxy IP/TLS forwarding and sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` (in production).
+- **Production Rate-Limit Store**: Local development uses `memory://`; multi-worker Gunicorn deployments should configure a shared store (`RATELIMIT_STORAGE_URI=redis://...`).
 
 ---
 

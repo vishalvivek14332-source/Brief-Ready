@@ -1,9 +1,9 @@
-import sqlite3
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from app.services.db import DatabaseBackend, DatabaseIntegrityError
 
 
 class DuplicateEmailError(Exception):
@@ -15,26 +15,29 @@ class InvalidCredentialsError(Exception):
 
 
 class AuthService:
-    """SQLite-backed user registration and authentication service."""
+    """SQLite/PostgreSQL-backed user registration and authentication service."""
 
-    def __init__(self, db_path: str) -> None:
-        self.db_path = db_path
-        if db_path != ":memory:":
-            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    def __init__(
+        self,
+        db_path: str | None = None,
+        database_url: str | None = None,
+    ) -> None:
+        self.db = DatabaseBackend(db_path=db_path, database_url=database_url)
+        self.db_path = self.db.db_path
+        self.dialect = self.db.dialect
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        return conn
-
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        pk_def = (
+            "SERIAL PRIMARY KEY"
+            if self.dialect == "postgresql"
+            else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        )
+        with self.db.connect() as conn:
             conn.execute(
-                """
+                f"""
                 CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id {pk_def},
                     full_name TEXT NOT NULL,
                     email TEXT NOT NULL UNIQUE,
                     password_hash TEXT NOT NULL,
@@ -45,7 +48,7 @@ class AuthService:
             conn.commit()
 
     @staticmethod
-    def _to_public_user(row: sqlite3.Row) -> dict:
+    def _to_public_user(row: Any) -> dict:
         return {
             "id": row["id"],
             "full_name": row["full_name"],
@@ -60,22 +63,18 @@ class AuthService:
         created_at = datetime.now(timezone.utc).isoformat()
 
         try:
-            with self._connect() as conn:
-                cursor = conn.execute(
+            with self.db.connect() as conn:
+                row = conn.execute(
                     """
                     INSERT INTO users (full_name, email, password_hash, created_at)
                     VALUES (?, ?, ?, ?)
+                    RETURNING id, full_name, email, created_at
                     """,
                     (full_name.strip(), normalized_email, password_hash, created_at),
-                )
-                conn.commit()
-                user_id = cursor.lastrowid
-                row = conn.execute(
-                    "SELECT id, full_name, email, created_at FROM users WHERE id = ?",
-                    (user_id,),
                 ).fetchone()
+                conn.commit()
                 return self._to_public_user(row)
-        except sqlite3.IntegrityError as exc:
+        except DatabaseIntegrityError as exc:
             raise DuplicateEmailError(
                 "An account with this email address already exists."
             ) from exc
@@ -83,7 +82,7 @@ class AuthService:
     def authenticate_user(self, email: str, password: str) -> dict:
         """Verify email and password and return public user data."""
         normalized_email = email.strip().lower()
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT id, full_name, email, password_hash, created_at FROM users WHERE email = ?",
                 (normalized_email,),
@@ -96,7 +95,7 @@ class AuthService:
 
     def get_user_by_id(self, user_id: int) -> Optional[dict]:
         """Return safe public user data for an authenticated session."""
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT id, full_name, email, created_at FROM users WHERE id = ?",
                 (user_id,),
@@ -107,7 +106,7 @@ class AuthService:
         """Update user's full name and email address."""
         normalized_email = email.strip().lower()
         try:
-            with self._connect() as conn:
+            with self.db.connect() as conn:
                 conn.execute(
                     "UPDATE users SET full_name = ?, email = ? WHERE id = ?",
                     (full_name.strip(), normalized_email, user_id),
@@ -120,7 +119,7 @@ class AuthService:
                 if row is None:
                     raise InvalidCredentialsError("User account not found.")
                 return self._to_public_user(row)
-        except sqlite3.IntegrityError as exc:
+        except DatabaseIntegrityError as exc:
             raise DuplicateEmailError(
                 "An account with this email address already exists."
             ) from exc
@@ -129,7 +128,7 @@ class AuthService:
         self, user_id: int, current_password: str, new_password: str
     ) -> None:
         """Verify current password and update password hash."""
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT password_hash FROM users WHERE id = ?",
                 (user_id,),
@@ -148,7 +147,7 @@ class AuthService:
 
     def delete_account(self, user_id: int, password: str) -> None:
         """Verify password and permanently delete the user account."""
-        with self._connect() as conn:
+        with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT password_hash FROM users WHERE id = ?",
                 (user_id,),
