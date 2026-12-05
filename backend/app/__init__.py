@@ -1,0 +1,229 @@
+import hmac
+import secrets
+from datetime import timedelta
+
+from flask import Flask, jsonify, request, session
+from flask_cors import CORS
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+
+from app.routes import analyses_bp, analyze_bp, auth_bp, health_bp
+from app.services import AnalysesService, AnalysisService, GeminiClient
+from app.services.auth_service import AuthService
+from config.settings import settings
+
+
+_INSECURE_SECRETS = frozenset(
+    {
+        "",
+        "briefready-local-dev-secret-change-in-prod",
+        "change-this-to-a-long-random-secret-key",
+        "secret",
+        "dev",
+        "changeme",
+        "your-secret-key",
+    }
+)
+
+
+def _resolve_secret_key(env_name: str, configured_secret: str) -> str:
+    """Validate production secrets and generate an ephemeral dev key if needed."""
+    cleaned = configured_secret.strip()
+    if env_name == "production":
+        if cleaned.lower() in _INSECURE_SECRETS or len(cleaned) < 32:
+            raise RuntimeError(
+                "FLASK_SECRET_KEY must be explicitly configured with a strong random value "
+                "(at least 32 characters) when FLASK_ENV=production."
+            )
+        return cleaned
+    return cleaned or secrets.token_hex(32)
+
+
+def create_app(
+    gemini_client: GeminiClient | None = None,
+    ratelimit_enabled: bool | None = None,
+    analyze_rate_limit: str | None = None,
+    auth_login_rate_limit: str | None = None,
+    auth_signup_rate_limit: str | None = None,
+    auth_password_rate_limit: str | None = None,
+    ratelimit_storage_uri: str | None = None,
+    auth_required: bool | None = None,
+    auth_db_path: str | None = None,
+    flask_env: str | None = None,
+    secret_key: str | None = None,
+    session_cookie_secure: bool | None = None,
+) -> Flask:
+    """Create and configure the Flask application."""
+    effective_env = (
+        settings.FLASK_ENV if flask_env is None else flask_env
+    ).strip().lower()
+    raw_secret = settings.FLASK_SECRET_KEY if secret_key is None else secret_key
+    resolved_secret = _resolve_secret_key(effective_env, raw_secret)
+
+    if session_cookie_secure is not None:
+        cookie_secure = bool(session_cookie_secure)
+    elif settings.SESSION_COOKIE_SECURE is not None:
+        cookie_secure = settings.SESSION_COOKIE_SECURE
+    else:
+        cookie_secure = effective_env == "production"
+
+    app = Flask(__name__)
+    app.secret_key = resolved_secret
+    app.config["MAX_CONTENT_LENGTH"] = settings.MAX_CONTENT_LENGTH
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = cookie_secure
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=14)
+    app.config["AUTH_REQUIRED"] = (
+        settings.AUTH_REQUIRED if auth_required is None else auth_required
+    )
+
+    CORS(
+        app,
+        resources={r"/api/*": {"origins": settings.CORS_ORIGINS}},
+        supports_credentials=True,
+    )
+
+    client = gemini_client or GeminiClient()
+    app.extensions["gemini_client"] = client
+    app.extensions["analysis_service"] = AnalysisService(gemini_client=client)
+    db_path = auth_db_path or settings.AUTH_DB_PATH
+    app.extensions["auth_service"] = AuthService(db_path=db_path)
+    app.extensions["analyses_service"] = AnalysesService(db_path=db_path)
+
+    app.register_blueprint(health_bp)
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(analyses_bp)
+    app.register_blueprint(analyze_bp)
+
+    _CSRF_EXEMPT_PATHS = frozenset({"/api/auth/login", "/api/auth/signup"})
+
+    @app.before_request
+    def enforce_csrf_protection():
+        if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+            return None
+        if not request.path.startswith("/api/"):
+            return None
+        if request.path in _CSRF_EXEMPT_PATHS:
+            return None
+        if not session.get("user_id"):
+            return None
+
+        expected = session.get("csrf_token")
+        provided = request.headers.get("X-CSRF-Token", "")
+        if (
+            not expected
+            or not provided
+            or not hmac.compare_digest(str(expected), str(provided))
+        ):
+            return (
+                jsonify(
+                    {
+                        "error": "CSRF validation failed",
+                        "message": "Missing or invalid CSRF token. Please refresh and try again.",
+                    }
+                ),
+                403,
+            )
+        return None
+
+    is_ratelimit_enabled = (
+        settings.RATELIMIT_ENABLED
+        if ratelimit_enabled is None
+        else ratelimit_enabled
+    )
+    limit_str = (
+        settings.ANALYZE_RATE_LIMIT
+        if analyze_rate_limit is None
+        else analyze_rate_limit
+    )
+
+    storage_uri = (
+        settings.RATELIMIT_STORAGE_URI
+        if ratelimit_storage_uri is None
+        else ratelimit_storage_uri
+    )
+    login_limit = (
+        settings.AUTH_LOGIN_RATE_LIMIT
+        if auth_login_rate_limit is None
+        else auth_login_rate_limit
+    )
+    signup_limit = (
+        settings.AUTH_SIGNUP_RATE_LIMIT
+        if auth_signup_rate_limit is None
+        else auth_signup_rate_limit
+    )
+    password_limit = (
+        settings.AUTH_PASSWORD_RATE_LIMIT
+        if auth_password_rate_limit is None
+        else auth_password_rate_limit
+    )
+
+    limiter = Limiter(
+        key_func=get_remote_address,
+        storage_uri=storage_uri,
+        enabled=is_ratelimit_enabled,
+        app=app,
+    )
+    limiter.exempt(app.view_functions["health.health_check"])
+    app.view_functions["analyze.analyze_request"] = limiter.limit(limit_str)(
+        app.view_functions["analyze.analyze_request"]
+    )
+    app.view_functions["auth.login"] = limiter.limit(login_limit)(
+        app.view_functions["auth.login"]
+    )
+    app.view_functions["auth.signup"] = limiter.limit(signup_limit)(
+        app.view_functions["auth.signup"]
+    )
+    app.view_functions["auth.change_password"] = limiter.limit(password_limit)(
+        app.view_functions["auth.change_password"]
+    )
+    app.extensions["limiter"] = limiter
+
+    @app.errorhandler(429)
+    def rate_limit_exceeded(_error):
+        if request.path.startswith("/api/auth"):
+            return (
+                jsonify(
+                    {
+                        "error": "Too many attempts",
+                        "message": "Too many authentication attempts. Please wait a moment and try again.",
+                    }
+                ),
+                429,
+            )
+        return (
+            jsonify(
+                {
+                    "error": "Rate limit exceeded",
+                    "message": "Too many analysis requests. Please wait a moment and try again.",
+                }
+            ),
+            429,
+        )
+
+    @app.errorhandler(413)
+    def payload_too_large(_error):
+        return (
+            jsonify(
+                {
+                    "error": "Payload too large",
+                    "message": "The submitted request exceeds the maximum allowed payload size.",
+                }
+            ),
+            413,
+        )
+
+    @app.errorhandler(404)
+    def not_found(_error):
+        return (
+            jsonify(
+                {
+                    "error": "Not found",
+                    "message": "The requested API endpoint does not exist.",
+                }
+            ),
+            404,
+        )
+
+    return app

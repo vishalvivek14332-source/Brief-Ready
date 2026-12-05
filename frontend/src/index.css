@@ -1,0 +1,170 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --br-sidebar-from: #1b153a;
+  --br-sidebar-to: #130e2b;
+  --br-canvas: #f5f4ff;
+  --br-surface: #ffffff;
+  --br-surface-muted: #f8fafc;
+  --br-border: #e2e8f0;
+  --br-text-primary: #0f172a;
+  --br-text-secondary: #475569;
+  --br-accent-from: #6d28d9;
+  --br-accent-to: #7c3aed;
+}
+
+html.dark {
+  --br-sidebar-from: #0f0b24;
+  --br-sidebar-to: #090716;
+  --br-canvas: #0f111d;
+  --br-surface: #171a2b;
+  --br-surface-muted: #1e2238;
+  --br-border: #2c314e;
+  --br-text-primary: #f1f5f9;
+  --br-text-secondary: #cbd5e1;
+}
+
+@layer base {
+  body {
+    background-color: var(--br-canvas);
+    color: var(--br-text-primary);
+    @apply font-sans antialiased transition-colors duration-200;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#6d28d9] to-[#7c3aed] px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-all hover:from-[#5b21b6] hover:to-[#6d28d9] hover:shadow focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:border-brand-200 hover:bg-brand-50/40 hover:text-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .card {
+    background-color: var(--br-surface);
+    border-color: var(--br-border);
+    @apply rounded-2xl border shadow-card;
+  }
+
+  .sidebar-bg {
+    background: linear-gradient(180deg, var(--br-sidebar-from) 0%, var(--br-sidebar-to) 100%);
+  }
+
+  .promo-card-bg {
+    background: linear-gradient(135deg, #4c1d95 0%, var(--br-accent-from) 55%, var(--br-accent-to) 100%);
+  }
+
+  .banner-gradient {
+    background: linear-gradient(115deg, #f3f0ff 0%, #e4dcff 48%, #9f7aea 100%);
+  }
+}
+
+/* Dark theme adaptive overrides preserving purple/lavender identity */
+html.dark .bg-\[\#f5f4ff\],
+html.dark .bg-\[\#f5f4ff\]\/90 {
+  background-color: var(--br-canvas);
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/85,
+html.dark .bg-white\/80 {
+  background-color: var(--br-surface);
+}
+
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/80,
+html.dark .bg-slate-100,
+html.dark .bg-\[\#f8f7ff\] {
+  background-color: var(--br-surface-muted);
+}
+
+html.dark .bg-\[\#eefbf3\] {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+html.dark .bg-\[\#fff8ec\] {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html.dark .bg-\[\#fff1f2\] {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+html.dark .bg-\[\#eff6ff\] {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+html.dark .bg-\[\#f5f3ff\],
+html.dark .bg-brand-50,
+html.dark .bg-brand-50\/40,
+html.dark .bg-brand-50\/50,
+html.dark .bg-brand-50\/60,
+html.dark .bg-brand-50\/70 {
+  background-color: rgba(124, 58, 237, 0.16);
+}
+
+html.dark .banner-gradient {
+  background: linear-gradient(115deg, #241b4b 0%, #372578 55%, #5b21b6 100%);
+  border-color: rgba(167, 139, 250, 0.3);
+}
+
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #f1f5f9;
+}
+
+html.dark .text-slate-700,
+html.dark .text-slate-600 {
+  color: #cbd5e1;
+}
+
+html.dark .text-slate-500,
+html.dark .text-slate-400 {
+  color: #94a3b8;
+}
+
+html.dark .border-slate-200,
+html.dark .border-slate-200\/70,
+html.dark .border-slate-200\/75,
+html.dark .border-slate-200\/80,
+html.dark .border-slate-200\/90,
+html.dark .border-slate-100 {
+  border-color: var(--br-border);
+}
+
+html.dark .btn-secondary {
+  background-color: var(--br-surface-muted);
+  border-color: var(--br-border);
+  color: #e2e8f0;
+}
+
+html.dark .btn-secondary:hover {
+  background-color: #262b46;
+  border-color: #6d28d9;
+  color: #ddd6fe;
+}
+
+html.dark input,
+html.dark textarea,
+html.dark select {
+  background-color: #111424;
+  border-color: var(--br-border);
+  color: #f1f5f9;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+html.dark textarea,
+html.dark select {
+  background-color: #111424;
+  border-color: var(--br-border);
+  color: #f1f5f9;
+}

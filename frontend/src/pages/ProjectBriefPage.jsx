@@ -1,0 +1,458 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  ArrowRight,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Copy,
+  Download,
+  Edit3,
+  FileText,
+  HelpCircle,
+  History,
+  Info,
+  Lightbulb,
+  RotateCcw,
+  Save,
+  Settings2,
+  ShieldCheck,
+  Star,
+  Target,
+  Users,
+  Zap,
+} from 'lucide-react'
+import EmptyState from '../components/EmptyState'
+import PageBanner from '../components/PageBanner'
+import { useAnalysis } from '../hooks/useAnalysis'
+
+const LIST_SECTIONS = [
+  { key: 'confirmed_objectives', label: '1. Project Objectives', icon: Target },
+  {
+    key: 'confirmed_functional_requirements',
+    label: '3. Confirmed Functional Requirements',
+    icon: Star,
+  },
+  {
+    key: 'confirmed_non_functional_requirements',
+    label: '4. Confirmed Non-Functional Requirements',
+    icon: ShieldCheck,
+  },
+  { key: 'scope_and_deliverables', label: '5. Scope & Deliverables', icon: CheckCircle2 },
+  { key: 'unclear_details', label: '6. Unclear Details (To Be Clarified)', icon: HelpCircle },
+  { key: 'missing_information', label: '7. Missing Information', icon: Info },
+  {
+    key: 'assumptions_requiring_confirmation',
+    label: '8. Questions & Items Requiring Confirmation',
+    icon: Lightbulb,
+  },
+]
+
+export default function ProjectBriefPage() {
+  const { activeRecord, updateEditedBrief } = useAnalysis()
+  const [draft, setDraft] = useState(null)
+  const [isEditing, setIsEditing] = useState(false)
+  const [savedNotice, setSavedNotice] = useState(false)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    if (activeRecord) {
+      setDraft(activeRecord.editedBrief || activeRecord.analysis.project_brief)
+    }
+  }, [activeRecord])
+
+  if (!activeRecord || !draft) {
+    return (
+      <div className="mx-auto max-w-7xl">
+        <EmptyState
+          title="Project Brief"
+          description="No active analysis is selected. Run a new analysis to generate an editable, evidence-backed project brief."
+        />
+      </div>
+    )
+  }
+
+  const handleFieldChange = (key, value) => {
+    setDraft((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const handleListChange = (key, rawText) => {
+    const items = rawText.split('\n')
+    setDraft((prev) => ({ ...prev, [key]: items }))
+  }
+
+  const handleSave = () => {
+    const cleaned = {
+      ...draft,
+      ...Object.fromEntries(
+        LIST_SECTIONS.map(({ key }) => [
+          key,
+          (draft[key] || []).map((line) => line.trim()).filter(Boolean),
+        ])
+      ),
+    }
+    setDraft(cleaned)
+    updateEditedBrief(cleaned)
+    setIsEditing(false)
+    setSavedNotice(true)
+    setTimeout(() => setSavedNotice(false), 2500)
+  }
+
+  const handleReset = () => {
+    const original = activeRecord.analysis.project_brief
+    setDraft(original)
+    updateEditedBrief(original)
+  }
+
+  const buildMarkdown = () =>
+    [
+      `# ${activeRecord.analysis.project_title}`,
+      '',
+      '## Project Overview',
+      draft.project_overview,
+      '',
+      '## 2. Target Users',
+      draft.target_users,
+      '',
+      ...LIST_SECTIONS.flatMap(({ key, label }) => [
+        `## ${label}`,
+        ...(draft[key] || []).map((item) => `- ${item}`),
+        '',
+      ]),
+    ].join('\n')
+
+  const handleCopyMarkdown = async () => {
+    try {
+      await navigator.clipboard.writeText(buildMarkdown())
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2500)
+    } catch {
+      // Clipboard fallback ignored
+    }
+  }
+
+  const handleDownloadMarkdown = () => {
+    const blob = new Blob([buildMarkdown()], { type: 'text/markdown' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${activeRecord.analysis.project_title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-brief.md`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      <PageBanner
+        icon={FileText}
+        title="Project Brief"
+        subtitle="A clear and structured summary of your client's requirements."
+      />
+
+      {/* Top Overview + Key Details */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="card p-5 lg:col-span-6">
+          <p className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
+            <Info className="h-4 w-4 text-brand-600" />
+            Project Overview
+          </p>
+          <div className="flex items-start gap-4">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
+              <FileText className="h-8 w-8" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                {activeRecord.analysis.project_title}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                {draft.project_overview}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="card p-5 lg:col-span-6">
+          <div className="mb-4 flex items-center justify-between">
+            <p className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Settings2 className="h-4 w-4 text-brand-600" />
+              Key Details
+            </p>
+            <Link
+              to="/results"
+              className="inline-flex items-center gap-1 rounded-lg border border-brand-200 bg-brand-50/50 px-3 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-100"
+            >
+              View Analysis
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <p className="flex items-center gap-1 text-[11px] text-slate-500">
+                <Calendar className="h-3.5 w-3.5 text-brand-600" />
+                Analysis Date
+              </p>
+              <p className="mt-1 text-xs font-semibold text-slate-900">
+                {new Date(activeRecord.createdAt).toLocaleDateString()}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Analysis Type</p>
+              <p className="mt-1 text-xs font-semibold capitalize text-slate-900">
+                {activeRecord.analysisType || 'standard'}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Status</p>
+              <span className="mt-1 inline-flex rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                Completed
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Brief + Quick Links */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="card space-y-5 p-6 lg:col-span-8">
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <FileText className="h-5 w-5 text-brand-600" />
+              Full Project Brief
+            </h2>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadMarkdown}
+                className="btn-secondary py-1.5 text-xs"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download .md
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyMarkdown}
+                className="btn-secondary py-1.5 text-xs"
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copied ? 'Copied' : 'Copy Text'}
+              </button>
+              {isEditing ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="btn-secondary py-1.5 text-xs"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSave}
+                    className="btn-primary py-1.5 text-xs"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Save Edits
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsEditing(true)}
+                  className="btn-primary py-1.5 text-xs"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  {savedNotice ? 'Saved ✓' : 'Edit Brief'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-xl border border-brand-200/80 bg-brand-50/50 p-3 text-xs text-brand-900">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+            <span>
+              <strong>Human Review Required:</strong> Confirmed sections contain only
+              evidence-backed commitments. Unresolved details are marked{' '}
+              <em>&ldquo;To be confirmed&rdquo;</em>.
+            </span>
+          </div>
+
+          {isEditing ? (
+            <div className="space-y-5">
+              <div>
+                <label
+                  htmlFor="brief-overview"
+                  className="block text-sm font-semibold text-slate-900"
+                >
+                  Project Overview
+                </label>
+                <textarea
+                  id="brief-overview"
+                  rows={3}
+                  value={draft.project_overview || ''}
+                  onChange={(e) => handleFieldChange('project_overview', e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 p-3 text-sm text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="brief-target-users"
+                  className="block text-sm font-semibold text-slate-900"
+                >
+                  2. Target Users
+                </label>
+                <input
+                  id="brief-target-users"
+                  type="text"
+                  value={draft.target_users || ''}
+                  onChange={(e) => handleFieldChange('target_users', e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                />
+              </div>
+
+              {LIST_SECTIONS.map(({ key, label }) => (
+                <div key={key}>
+                  <label
+                    htmlFor={`brief-${key}`}
+                    className="block text-sm font-semibold text-slate-900"
+                  >
+                    {label}
+                  </label>
+                  <p className="text-xs text-slate-500">One item per line.</p>
+                  <textarea
+                    id={`brief-${key}`}
+                    rows={Math.max(2, Math.min(6, (draft[key] || []).length + 1))}
+                    value={(draft[key] || []).join('\n')}
+                    onChange={(e) => handleListChange(key, e.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 p-3 text-sm leading-relaxed text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <Target className="h-4 w-4 text-brand-600" />
+                  1. Project Objectives
+                </h3>
+                <ul className="mt-2 space-y-1.5 pl-6 text-sm text-slate-700 list-disc">
+                  {(draft.confirmed_objectives || []).map((item, i) => (
+                    <li key={i}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <Users className="h-4 w-4 text-brand-600" />
+                  2. Target Users
+                </h3>
+                <p className="mt-2 pl-6 text-sm text-slate-700">
+                  {draft.target_users || 'To be confirmed'}
+                </p>
+              </div>
+
+              {LIST_SECTIONS.slice(1).map(({ key, label, icon: Icon }) => (
+                <div key={key}>
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Icon className="h-4 w-4 text-brand-600" />
+                    {label}
+                  </h3>
+                  <ul className="mt-2 space-y-1.5 pl-6 text-sm text-slate-700">
+                    {(draft[key] || []).length === 0 ? (
+                      <li className="italic text-slate-400">None listed</li>
+                    ) : (
+                      (draft[key] || []).map((item, i) => (
+                        <li key={i} className="flex items-start gap-2">
+                          <Check className="mt-1 h-3.5 w-3.5 shrink-0 text-brand-600" />
+                          <span>{item}</span>
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Right Quick Links + CTA */}
+        <div className="space-y-5 lg:col-span-4">
+          <div className="card p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Zap className="h-4 w-4 text-brand-600" />
+              Quick Links
+            </h2>
+            <div className="space-y-2.5">
+              <Link
+                to="/deliverables"
+                className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition-colors hover:border-brand-300 hover:bg-brand-50/40"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-slate-900">
+                    View Deliverables
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    See what needs to be delivered
+                  </p>
+                </div>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+              <Link
+                to="/questions"
+                className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition-colors hover:border-brand-300 hover:bg-brand-50/40"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-slate-900">
+                    View Clarification Questions
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Check pending questions
+                  </p>
+                </div>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+              <Link
+                to="/analyses"
+                className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition-colors hover:border-brand-300 hover:bg-brand-50/40"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-slate-900">
+                    View Analysis History
+                  </p>
+                  <p className="text-[11px] text-slate-500">Explore past analyses</p>
+                </div>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+            </div>
+          </div>
+
+          <div className="promo-card-bg rounded-2xl p-5 text-white shadow-md">
+            <div className="mb-2 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-white/15">
+              <Lightbulb className="h-5 w-5 text-amber-300" />
+            </div>
+            <h3 className="text-base font-bold">Need to make changes?</h3>
+            <p className="mt-1 text-xs leading-relaxed text-purple-100">
+              Run a new analysis or edit your project brief details above.
+            </p>
+            <Link
+              to="/analyze"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-brand-700 shadow-sm hover:bg-purple-50"
+            >
+              Start New Analysis
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
