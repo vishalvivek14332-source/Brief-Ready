@@ -2,6 +2,8 @@
 
 **Transform unclear client requests into structured, actionable project briefs.**
 
+**Live Deployment:** https://briefready-sltr.onrender.com
+
 BriefReady is an AI-powered requirements analysis platform that converts informal, incomplete, or contradictory client messages into structured, evidence-backed project briefs.
 
 Client project requests are often vague, omit critical delivery constraints (such as budget, timeline, or hosting), or contain hidden technical contradictions. When developers commit to scope without resolving these gaps, projects suffer from scope creep and rework. BriefReady solves this by extracting individual requirements, attaching **exact verbatim phrase evidence** from the original client text, flagging contradictions and vague language, and generating editable briefs, deliverables checklists, and prioritised clarification questions for human review before any commitment is made.
@@ -242,6 +244,8 @@ The React app runs on `http://localhost:5173` (Vite proxies `/api/*` requests to
 ---
 
 ## Deploying to Render
+
+**Live Application:** https://briefready-sltr.onrender.com
 
 This repository includes a [`render.yaml`](render.yaml) Blueprint for a **single full-stack Render Web Service** (Flask serves both `/api/*` and the production-built `frontend/dist` React SPA from the same origin):
 
