@@ -1,8 +1,9 @@
 import hmac
 import secrets
 from datetime import timedelta
+from pathlib import Path
 
-from flask import Flask, jsonify, request, session
+from flask import Flask, jsonify, request, send_from_directory, session
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -55,6 +56,7 @@ def create_app(
     secret_key: str | None = None,
     session_cookie_secure: bool | None = None,
     session_cookie_samesite: str | None = None,
+    frontend_dist_dir: str | Path | None = None,
 ) -> Flask:
     """Create and configure the Flask application."""
     effective_env = (
@@ -77,7 +79,7 @@ def create_app(
     else:
         cookie_samesite = "Lax"
 
-    app = Flask(__name__)
+    app = Flask(__name__, static_folder=None)
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.secret_key = resolved_secret
     app.config["MAX_CONTENT_LENGTH"] = settings.MAX_CONTENT_LENGTH
@@ -254,6 +256,81 @@ def create_app(
                 {
                     "error": "Not found",
                     "message": "The requested API endpoint does not exist.",
+                }
+            ),
+            404,
+        )
+
+    dist_dir = (
+        Path(frontend_dist_dir)
+        if frontend_dist_dir is not None
+        else Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+    )
+
+    @app.get("/", defaults={"path": ""})
+    @app.route(
+        "/<path:path>",
+        methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+    )
+    def serve_frontend(path: str):
+        if path == "api" or path.startswith("api/"):
+            return (
+                jsonify(
+                    {
+                        "error": "Not found",
+                        "message": "The requested API endpoint does not exist.",
+                    }
+                ),
+                404,
+            )
+
+        if request.method not in ("GET", "HEAD"):
+            return (
+                jsonify(
+                    {
+                        "error": "Not found",
+                        "message": "The requested endpoint does not exist.",
+                    }
+                ),
+                404,
+            )
+
+        if not dist_dir.is_dir():
+            return (
+                jsonify(
+                    {
+                        "error": "Frontend not built",
+                        "message": "Frontend build artifacts were not found in frontend/dist.",
+                    }
+                ),
+                404,
+            )
+
+        if path:
+            resolved_dist = dist_dir.resolve()
+            requested = (dist_dir / path).resolve()
+            try:
+                requested.relative_to(resolved_dist)
+            except ValueError:
+                return jsonify({"error": "Not found", "message": "Invalid path."}), 404
+
+            if requested.is_file():
+                return send_from_directory(resolved_dist, path)
+
+            if "." in Path(path).name:
+                return (
+                    jsonify({"error": "Not found", "message": "Asset not found."}),
+                    404,
+                )
+
+        index_file = dist_dir / "index.html"
+        if index_file.is_file():
+            return send_from_directory(dist_dir.resolve(), "index.html")
+        return (
+            jsonify(
+                {
+                    "error": "Frontend not built",
+                    "message": "index.html was not found in frontend/dist.",
                 }
             ),
             404,

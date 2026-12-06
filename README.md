@@ -243,26 +243,21 @@ The React app runs on `http://localhost:5173` (Vite proxies `/api/*` requests to
 
 ## Deploying to Render
 
-This repository includes a [`render.yaml`](render.yaml) Blueprint defining three resources:
+This repository includes a [`render.yaml`](render.yaml) Blueprint for a **single full-stack Render Web Service** (Flask serves both `/api/*` and the production-built `frontend/dist` React SPA from the same origin):
 
-1. **`briefready-db` (Render PostgreSQL)** — Managed PostgreSQL database (`DATABASE_URL` injected into the backend).
-2. **`briefready-api` (Python Web Service, `rootDir: backend`)**
-   - **Build Command**: `pip install -r requirements.txt`
+1. **`briefready-db` (Render PostgreSQL)** — Managed PostgreSQL database (`DATABASE_URL` injected automatically).
+2. **`briefready` (Python Web Service, Repository Root)**
+   - **Build Command**: `pip install -r backend/requirements.txt && npm --prefix frontend install && npm --prefix frontend run build`
    - **Start Command**: `gunicorn run:app --bind 0.0.0.0:$PORT --workers 2 --timeout 120`
    - **Health Check Path**: `/api/health`
-3. **`briefready-web` (Static Site, `rootDir: frontend`)**
-   - **Build Command**: `npm install && npm run build`
-   - **Publish Directory**: `dist`
-   - **SPA Rewrite Rule**: `/*` → `/index.html` (also mirrored in `frontend/public/_redirects`)
 
 ### Manual Render Dashboard Steps
 
 1. In Render, choose **New → Blueprint** and connect your GitHub repository.
-2. Set **`GEMINI_API_KEY`** on `briefready-api` (secret, `sync: false`).
-3. After both services receive their Render URLs:
-   - Set **`CORS_ORIGINS`** on `briefready-api` to your deployed frontend origin (e.g., `https://<your-frontend>.onrender.com`).
-   - Set **`VITE_API_BASE_URL`** on `briefready-web` to your deployed backend URL (e.g., `https://<your-backend>.onrender.com/api`) and trigger a frontend redeploy.
-4. For multi-worker rate limiting in production, optionally attach a Render Redis instance and set `RATELIMIT_STORAGE_URI` on `briefready-api`.
+2. Set **`GEMINI_API_KEY`** on the `briefready` Web Service (secret, `sync: false`).
+3. *(Optional)* Attach a Render Redis instance and set `RATELIMIT_STORAGE_URI` for shared rate limiting across multiple Gunicorn workers.
+
+Because the React frontend and Flask API are served from the **same origin**, no `VITE_API_BASE_URL` or cross-origin `CORS_ORIGINS` configuration is required in production, and `SESSION_COOKIE_SAMESITE=Lax` works natively.
 
 ---
 
