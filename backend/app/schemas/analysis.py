@@ -1,8 +1,32 @@
-from typing import Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import Any, Literal, Optional
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 AnalysisType = Literal["quick", "standard", "deep"]
+
+
+def _normalize_evidence_payload(data: Any) -> Any:
+    """Support either a single verbatim string or a list of separate verbatim evidence strings."""
+    if not isinstance(data, dict):
+        return data
+
+    updated = dict(data)
+    raw_evidence = updated.get("evidence")
+    raw_items = updated.get("evidence_items")
+
+    if isinstance(raw_evidence, list):
+        items = [str(item).strip() for item in raw_evidence if isinstance(item, str) and item.strip()]
+        updated["evidence_items"] = items
+        updated["evidence"] = " | ".join(items) if items else ""
+    elif isinstance(raw_evidence, str):
+        cleaned = raw_evidence.strip()
+        if isinstance(raw_items, list):
+            items = [str(item).strip() for item in raw_items if isinstance(item, str) and item.strip()]
+            updated["evidence_items"] = items or ([cleaned] if cleaned else [])
+        else:
+            updated["evidence_items"] = [cleaned] if cleaned else []
+
+    return updated
 
 
 class AnalyzeRequest(BaseModel):
@@ -36,6 +60,7 @@ class ConfirmedRequirement(BaseModel):
 
     requirement: str = Field(..., min_length=1)
     evidence: str = Field(..., min_length=1)
+    evidence_items: list[str] = Field(default_factory=list)
     category: Literal[
         "functional",
         "non_functional",
@@ -45,6 +70,11 @@ class ConfirmedRequirement(BaseModel):
         "target_user",
     ]
     explanation: str = Field(..., min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_evidence(cls, data: Any) -> Any:
+        return _normalize_evidence_payload(data)
 
 
 class ConflictingRequirementRef(BaseModel):
@@ -59,6 +89,7 @@ class UnclearRequirement(BaseModel):
 
     requirement: str = Field(..., min_length=1)
     evidence: str = Field(..., min_length=1)
+    evidence_items: list[str] = Field(default_factory=list)
     ambiguity: str = Field(..., min_length=1)
     clarification_needed: str = Field(..., min_length=1)
     is_contradiction: bool = Field(default=False)
@@ -66,6 +97,11 @@ class UnclearRequirement(BaseModel):
         default_factory=list
     )
     severity: Optional[Literal["high", "medium", "low"]] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_evidence(cls, data: Any) -> Any:
+        return _normalize_evidence_payload(data)
 
 
 class ContradictionItem(BaseModel):
@@ -93,7 +129,13 @@ class VagueTerm(BaseModel):
 
     term: str = Field(..., min_length=1)
     evidence: str = Field(..., min_length=1)
+    evidence_items: list[str] = Field(default_factory=list)
     why_vague: str = Field(..., min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_evidence(cls, data: Any) -> Any:
+        return _normalize_evidence_payload(data)
 
 
 class DeliverableItem(BaseModel):

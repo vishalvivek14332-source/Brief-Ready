@@ -22,6 +22,14 @@ class GeminiTimeoutError(GeminiAPIError):
     """Raised when the Gemini API request or analysis deadline times out."""
 
 
+class GeminiTruncatedResponseError(GeminiAPIError):
+    """Raised when the Gemini response is truncated due to output token limits."""
+
+    def __init__(self, message: str, partial_text: str = "") -> None:
+        super().__init__(message)
+        self.partial_text = partial_text
+
+
 class GeminiClient:
     """Thin wrapper around the Google GenAI SDK with bounded transient retries."""
 
@@ -61,6 +69,63 @@ class GeminiClient:
             return code in TRANSIENT_STATUS_CODES
         return False
 
+    @staticmethod
+    def _prepare_response_schema(response_schema):
+        """Convert Pydantic models to a Gemini-compatible JSON schema without default keys."""
+        if response_schema is None:
+            return None
+
+        def _strip_defaults(obj):
+            if isinstance(obj, dict):
+                return {
+                    k: _strip_defaults(v)
+                    for k, v in obj.items()
+                    if k != "default"
+                }
+            if isinstance(obj, list):
+                return [_strip_defaults(item) for item in obj]
+            return obj
+
+        if hasattr(response_schema, "model_json_schema"):
+            schema_dict = _strip_defaults(response_schema.model_json_schema())
+        elif isinstance(response_schema, dict):
+            schema_dict = _strip_defaults(response_schema)
+        else:
+            return response_schema
+
+        props = schema_dict.get("properties")
+        if isinstance(props, dict) and "confirmed_requirements" in props:
+            # Remove backend-computed fields from the LLM output schema
+            props.pop("project_brief", None)
+            props.pop("analysis_type", None)
+            required = list(schema_dict.get("required") or [])
+            for field_name in (
+                "confirmed_requirements",
+                "unclear_requirements",
+                "contradictions",
+                "missing_requirements",
+                "vague_terms",
+                "deliverables",
+                "clarification_questions",
+            ):
+                if field_name in props and field_name not in required:
+                    required.append(field_name)
+            schema_dict["required"] = required
+
+        return schema_dict
+
+    @staticmethod
+    def _is_truncated_response(response) -> bool:
+        candidates = getattr(response, "candidates", None) or []
+        for candidate in candidates:
+            finish_reason = getattr(candidate, "finish_reason", None)
+            if finish_reason is None:
+                continue
+            reason_str = str(getattr(finish_reason, "name", finish_reason)).upper()
+            if "MAX_TOKENS" in reason_str:
+                return True
+        return False
+
     def generate_json(
         self,
         system_prompt: str,
@@ -68,6 +133,7 @@ class GeminiClient:
         deadline_monotonic: float | None = None,
         max_output_tokens: int | None = None,
         temperature: float = 0.1,
+        response_schema=None,
     ) -> str:
         """Send a prompt to Gemini and return the raw JSON text response."""
         if not self.is_configured():
@@ -94,6 +160,7 @@ class GeminiClient:
             )
 
             try:
+                prepared_schema = self._prepare_response_schema(response_schema)
                 gen_config_kwargs = {
                     "system_instruction": system_prompt,
                     "response_mime_type": "application/json",
@@ -101,16 +168,43 @@ class GeminiClient:
                 }
                 if max_output_tokens is not None:
                     gen_config_kwargs["max_output_tokens"] = max_output_tokens
+                if prepared_schema is not None:
+                    gen_config_kwargs["response_schema"] = prepared_schema
 
-                response = client.models.generate_content(
-                    model=self.model,
-                    contents=user_prompt,
-                    config=types.GenerateContentConfig(**gen_config_kwargs),
-                )
+                try:
+                    response = client.models.generate_content(
+                        model=self.model,
+                        contents=user_prompt,
+                        config=types.GenerateContentConfig(**gen_config_kwargs),
+                    )
+                except (genai_errors.APIError, ValueError) as schema_exc:
+                    is_api_400 = isinstance(schema_exc, genai_errors.APIError) and getattr(
+                        schema_exc, "code", None
+                    ) == 400
+                    if prepared_schema is not None and (
+                        isinstance(schema_exc, ValueError) or is_api_400
+                    ):
+                        # Fallback if the configured model/SDK rejects a schema feature
+                        gen_config_kwargs.pop("response_schema", None)
+                        response = client.models.generate_content(
+                            model=self.model,
+                            contents=user_prompt,
+                            config=types.GenerateContentConfig(**gen_config_kwargs),
+                        )
+                    else:
+                        raise
+
                 text = getattr(response, "text", None)
+                if self._is_truncated_response(response):
+                    raise GeminiTruncatedResponseError(
+                        "Gemini response was truncated because it reached the maximum output token limit.",
+                        partial_text=text if isinstance(text, str) else "",
+                    )
                 if not text or not isinstance(text, str):
                     raise GeminiAPIError("Gemini returned an empty or unreadable response.")
                 return text
+            except GeminiTruncatedResponseError:
+                raise
             except GeminiAPIError:
                 raise
             except Exception as exc:

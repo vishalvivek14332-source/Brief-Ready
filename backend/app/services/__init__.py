@@ -5,6 +5,7 @@ from .gemini_client import (
     GeminiClient,
     GeminiConfigurationError,
     GeminiTimeoutError,
+    GeminiTruncatedResponseError,
 )
 
 __all__ = [
@@ -15,4 +16,5 @@ __all__ = [
     "GeminiClient",
     "GeminiConfigurationError",
     "GeminiTimeoutError",
+    "GeminiTruncatedResponseError",
 ]

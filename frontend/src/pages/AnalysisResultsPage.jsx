@@ -415,9 +415,17 @@ export default function AnalysisResultsPage() {
                       <Quote className="h-3.5 w-3.5 text-brand-600" />
                       Original Phrase Evidence
                     </p>
-                    <p className="text-sm italic text-slate-800">
-                      &ldquo;{item.evidence}&rdquo;
-                    </p>
+                    {Array.isArray(item.evidence_items) && item.evidence_items.length > 1 ? (
+                      <ul className="space-y-1 text-sm italic text-slate-800">
+                        {item.evidence_items.map((ev, evIdx) => (
+                          <li key={evIdx}>&ldquo;{ev}&rdquo;</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm italic text-slate-800">
+                        &ldquo;{item.evidence}&rdquo;
+                      </p>
+                    )}
                   </div>
 
                   <p className="mt-3 text-sm text-slate-600">{item.explanation}</p>
@@ -456,9 +464,17 @@ export default function AnalysisResultsPage() {
                       <Quote className="h-3.5 w-3.5 text-amber-600" />
                       Original Phrase Evidence
                     </p>
-                    <p className="text-sm italic text-slate-800">
-                      &ldquo;{item.evidence}&rdquo;
-                    </p>
+                    {Array.isArray(item.evidence_items) && item.evidence_items.length > 1 ? (
+                      <ul className="space-y-1 text-sm italic text-slate-800">
+                        {item.evidence_items.map((ev, evIdx) => (
+                          <li key={evIdx}>&ldquo;{ev}&rdquo;</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm italic text-slate-800">
+                        &ldquo;{item.evidence}&rdquo;
+                      </p>
+                    )}
                   </div>
 
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">

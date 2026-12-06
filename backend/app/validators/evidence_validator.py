@@ -40,9 +40,44 @@ _STOPWORDS = frozenset(
 )
 
 
+_QUOTE_AND_DASH_TRANSLATION = str.maketrans(
+    {
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u201f": '"',
+        "\u00ab": '"',
+        "\u00bb": '"',
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u2014": "-",
+        "\u2013": "-",
+        "\u2212": "-",
+        "\u00a0": " ",
+        "\u200b": "",
+    }
+)
+
+
 def _normalize_text(text: str) -> str:
-    """Collapse whitespace and lowercase for resilient verbatim substring checks."""
-    return re.sub(r"\s+", " ", text).strip().lower()
+    """Normalize harmless whitespace, line breaks, dashes, and quote formatting for verbatim checks."""
+    translated = text.translate(_QUOTE_AND_DASH_TRANSLATION)
+    return re.sub(r"\s+", " ", translated).strip().lower()
+
+
+def _get_evidence_entries(item: Any) -> list[str]:
+    """Return individual evidence phrases for an item, preserving separate entries."""
+    items = getattr(item, "evidence_items", None)
+    if items:
+        cleaned = [ev.strip() for ev in items if isinstance(ev, str) and ev.strip()]
+        if cleaned:
+            return cleaned
+    ev = getattr(item, "evidence", "")
+    if isinstance(ev, str) and ev.strip():
+        return [ev.strip()]
+    return []
 
 
 def _content_tokens(text: str) -> set[str]:
@@ -76,10 +111,71 @@ def evidence_exists_in_source(evidence: str, source_text: str) -> bool:
     return _normalize_text(cleaned_evidence) in _normalize_text(source_text)
 
 
+def detect_incomplete_json(raw_text: str) -> Optional[str]:
+    """Detect truncated or structurally incomplete JSON before calling json.loads."""
+    if not raw_text or not raw_text.strip():
+        return "AI returned an empty response."
+
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        fence_match = re.match(
+            r"^```(?:json)?\s*(.*?)\s*```$", cleaned, re.DOTALL | re.IGNORECASE
+        )
+        if not fence_match:
+            lines = cleaned.count("\n") + 1
+            return (
+                "Invalid JSON (incomplete or truncated): unclosed markdown code fence "
+                f"(length={len(cleaned)} chars, lines={lines})."
+            )
+        cleaned = fence_match.group(1).strip()
+
+    if not cleaned:
+        return "AI returned an empty JSON payload."
+
+    in_string = False
+    escaped = False
+    stack: list[str] = []
+    for ch in cleaned:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '"':
+                in_string = True
+            elif ch in "{[":
+                stack.append(ch)
+            elif ch == "}":
+                if not stack or stack[-1] != "{":
+                    return None
+                stack.pop()
+            elif ch == "]":
+                if not stack or stack[-1] != "[":
+                    return None
+                stack.pop()
+
+    lines = cleaned.count("\n") + 1
+    if in_string:
+        return (
+            "Invalid JSON (incomplete or truncated): unterminated string literal "
+            f"(length={len(cleaned)} chars, lines={lines})."
+        )
+    if stack:
+        return (
+            f"Invalid JSON (incomplete or truncated): unclosed '{stack[-1]}' "
+            f"(open_depth={len(stack)}, length={len(cleaned)} chars, lines={lines})."
+        )
+    return None
+
+
 def parse_json_response(raw_text: str) -> tuple[Optional[dict[str, Any]], Optional[str]]:
     """Parse AI response text into a JSON dict, stripping optional markdown fences."""
-    if not raw_text or not raw_text.strip():
-        return None, "AI returned an empty response."
+    incomplete_error = detect_incomplete_json(raw_text)
+    if incomplete_error:
+        return None, incomplete_error
 
     cleaned = raw_text.strip()
     # Strip markdown code fences if the model included them despite instructions
@@ -90,7 +186,7 @@ def parse_json_response(raw_text: str) -> tuple[Optional[dict[str, Any]], Option
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError as exc:
-        return None, f"Invalid JSON returned by AI: {exc.msg} (line {exc.lineno})."
+        return None, f"Invalid JSON returned by AI: {exc.msg} (line {exc.lineno}, col {exc.colno})."
 
     if not isinstance(parsed, dict):
         return None, "AI response JSON root must be an object."
@@ -370,16 +466,40 @@ def validate_analysis_payload(
     errors: list[str] = []
 
     for idx, item in enumerate(result.confirmed_requirements, start=1):
-        if not evidence_exists_in_source(item.evidence, source_text):
+        entries = _get_evidence_entries(item)
+        if not entries:
             errors.append(
-                f"Confirmed requirement #{idx} evidence not found verbatim in original request: '{item.evidence}'"
+                f"Confirmed requirement #{idx} ('{item.requirement}') is missing supporting evidence."
             )
+            continue
+        for ev_idx, ev in enumerate(entries, start=1):
+            if not evidence_exists_in_source(ev, source_text):
+                label = (
+                    f"evidence #{ev_idx}"
+                    if len(entries) > 1
+                    else "evidence"
+                )
+                errors.append(
+                    f"Confirmed requirement #{idx} {label} not found verbatim in original request for '{item.requirement}': '{ev}'"
+                )
 
     for idx, item in enumerate(result.unclear_requirements, start=1):
-        if not evidence_exists_in_source(item.evidence, source_text):
+        entries = _get_evidence_entries(item)
+        if not entries:
             errors.append(
-                f"Unclear requirement #{idx} evidence not found verbatim in original request: '{item.evidence}'"
+                f"Unclear requirement #{idx} ('{item.requirement}') is missing supporting evidence."
             )
+        else:
+            for ev_idx, ev in enumerate(entries, start=1):
+                if not evidence_exists_in_source(ev, source_text):
+                    label = (
+                        f"evidence #{ev_idx}"
+                        if len(entries) > 1
+                        else "evidence"
+                    )
+                    errors.append(
+                        f"Unclear requirement #{idx} {label} not found verbatim in original request for '{item.requirement}': '{ev}'"
+                    )
         for ref_idx, ref in enumerate(item.conflicting_requirements, start=1):
             if not evidence_exists_in_source(ref.evidence, source_text):
                 errors.append(
@@ -399,15 +519,27 @@ def validate_analysis_payload(
                 )
 
     for idx, item in enumerate(result.vague_terms, start=1):
-        if not evidence_exists_in_source(item.evidence, source_text):
+        entries = _get_evidence_entries(item)
+        if not entries:
             errors.append(
-                f"Vague term #{idx} evidence not found verbatim in original request: '{item.evidence}'"
+                f"Vague term #{idx} ('{item.term}') is missing supporting evidence."
             )
+            continue
+        for ev_idx, ev in enumerate(entries, start=1):
+            if not evidence_exists_in_source(ev, source_text):
+                label = (
+                    f"evidence #{ev_idx}"
+                    if len(entries) > 1
+                    else "evidence"
+                )
+                errors.append(
+                    f"Vague term #{idx} ('{item.term}') {label} not found verbatim in original request: '{ev}'"
+                )
 
     confirmed_refs = [
         ref
         for r in result.confirmed_requirements
-        for ref in (r.requirement, r.evidence)
+        for ref in (r.requirement, *_get_evidence_entries(r))
     ]
     for idx, deliverable in enumerate(result.deliverables, start=1):
         if not _deliverable_matches_confirmed(

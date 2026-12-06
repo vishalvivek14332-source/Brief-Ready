@@ -47,8 +47,8 @@ def _make_app(tmp_path, mock_client):
 
 @pytest.mark.parametrize("mode,expected_tokens", [
     ("quick", 2048),
-    ("standard", 4096),
-    ("deep", 8192),
+    ("standard", 8192),
+    ("deep", 16384),
 ])
 def test_supported_analysis_modes_dispatch_distinct_prompts_and_configs(
     tmp_path, mode, expected_tokens
