@@ -13,6 +13,8 @@ def health_check():
     gemini_client = current_app.extensions.get("gemini_client")
     gemini_configured = gemini_client.is_configured() if gemini_client else False
     model_name = getattr(gemini_client, "model", settings.GEMINI_MODEL) if gemini_client else settings.GEMINI_MODEL
+    auth_service = current_app.extensions.get("auth_service")
+    db_dialect = getattr(auth_service, "dialect", "unknown") if auth_service else "unknown"
     return (
         jsonify(
             {
@@ -21,6 +23,7 @@ def health_check():
                 "gemini_configured": gemini_configured,
                 "ai_provider": "Google Gemini",
                 "gemini_model": model_name,
+                "database_backend": db_dialect,
             }
         ),
         200,

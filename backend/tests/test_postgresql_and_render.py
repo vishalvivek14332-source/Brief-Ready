@@ -1,5 +1,7 @@
 from unittest.mock import MagicMock
 
+import pytest
+
 from app import create_app
 from app.services import db as db_mod
 from app.services.analyses_service import AnalysesService
@@ -114,7 +116,18 @@ def test_production_cross_origin_cookie_and_security_headers(tmp_path):
     client = app.test_client()
     resp = client.get("/api/health")
     assert resp.status_code == 200
+    assert resp.get_json()["database_backend"] == "sqlite"
     assert resp.headers.get("X-Content-Type-Options") == "nosniff"
     assert resp.headers.get("X-Frame-Options") == "DENY"
     assert resp.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
     assert "max-age=31536000" in resp.headers.get("Strict-Transport-Security", "")
+
+
+def test_production_refuses_ephemeral_sqlite_without_database_url():
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        create_app(
+            ratelimit_enabled=False,
+            flask_env="production",
+            database_url="",
+            secret_key="a9f8d7c6b5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6",
+        )

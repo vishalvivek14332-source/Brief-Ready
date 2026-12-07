@@ -105,6 +105,16 @@ def create_app(
         if database_url is not None
         else ("" if auth_db_path is not None else settings.DATABASE_URL)
     )
+    if (
+        effective_env == "production"
+        and auth_db_path is None
+        and not (effective_db_url or "").strip()
+    ):
+        raise RuntimeError(
+            "DATABASE_URL must be configured when FLASK_ENV=production. "
+            "Without DATABASE_URL, user accounts and analyses would be stored in ephemeral local SQLite "
+            "and lost whenever the server restarts or spins down."
+        )
     db_path = auth_db_path or settings.AUTH_DB_PATH
     app.extensions["auth_service"] = AuthService(
         db_path=db_path, database_url=effective_db_url
