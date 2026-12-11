@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
   AlertCircle,
   AlertTriangle,
@@ -41,6 +41,7 @@ const CONFLICT_STATUS_OPTIONS = [
 
 export default function AnalysisResultsPage() {
   const { activeRecord, updateConflictStatus } = useAnalysis()
+  const location = useLocation()
   const [activeTab, setActiveTab] = useState('confirmed')
 
   if (!activeRecord) {
@@ -192,16 +193,49 @@ export default function AnalysisResultsPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Link to="/brief" className="btn-secondary py-2 text-xs">
-            <FileText className="h-3.5 w-3.5" />
+          <Link
+            to="/brief"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 ${
+              location.pathname === '/brief'
+                ? 'border-[#7C3AED] bg-[#7C3AED] text-white shadow-sm'
+                : 'border-[#C4B5FD] bg-[#EDE9FE] text-[#6D28D9] hover:border-[#7C3AED] hover:bg-[#DDD6FE]'
+            }`}
+          >
+            <FileText
+              className={`h-3.5 w-3.5 ${
+                location.pathname === '/brief' ? 'text-white' : 'text-[#7C3AED]'
+              }`}
+            />
             Project Brief
           </Link>
-          <Link to="/deliverables" className="btn-secondary py-2 text-xs">
-            <CheckSquare className="h-3.5 w-3.5" />
+          <Link
+            to="/deliverables"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 ${
+              location.pathname === '/deliverables'
+                ? 'border-[#16A34A] bg-[#16A34A] text-white shadow-sm'
+                : 'border-[#86EFAC] bg-[#DCFCE7] text-[#15803D] hover:border-[#16A34A] hover:bg-[#BBF7D0]'
+            }`}
+          >
+            <CheckSquare
+              className={`h-3.5 w-3.5 ${
+                location.pathname === '/deliverables' ? 'text-white' : 'text-[#16A34A]'
+              }`}
+            />
             Deliverables
           </Link>
-          <Link to="/questions" className="btn-secondary py-2 text-xs">
-            <HelpCircle className="h-3.5 w-3.5" />
+          <Link
+            to="/questions"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all duration-150 ${
+              location.pathname === '/questions'
+                ? 'border-[#D97706] bg-[#D97706] text-white shadow-sm'
+                : 'border-[#FCD34D] bg-[#FEF3C7] text-[#B45309] hover:border-[#D97706] hover:bg-[#FDE68A]'
+            }`}
+          >
+            <HelpCircle
+              className={`h-3.5 w-3.5 ${
+                location.pathname === '/questions' ? 'text-white' : 'text-[#D97706]'
+              }`}
+            />
             Questions
           </Link>
         </div>
