@@ -58,6 +58,8 @@ export default function ProjectBriefPage() {
   const { activeRecord, updateEditedBrief } = useAnalysis()
   const [draft, setDraft] = useState(null)
   const [isEditing, setIsEditing] = useState(false)
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [savedNotice, setSavedNotice] = useState(false)
   const [copied, setCopied] = useState(false)
   const [clientName, setClientName] = useState('')
@@ -68,6 +70,8 @@ export default function ProjectBriefPage() {
   useEffect(() => {
     if (activeRecord) {
       setDraft(activeRecord.editedBrief || activeRecord.analysis.project_brief)
+      setHasUnsavedEdits(false)
+      setSaveError('')
     }
   }, [activeRecord])
 
@@ -84,14 +88,18 @@ export default function ProjectBriefPage() {
 
   const handleFieldChange = (key, value) => {
     setDraft((prev) => ({ ...prev, [key]: value }))
+    setHasUnsavedEdits(true)
+    setSaveError('')
   }
 
   const handleListChange = (key, rawText) => {
     const items = rawText.split('\n')
     setDraft((prev) => ({ ...prev, [key]: items }))
+    setHasUnsavedEdits(true)
+    setSaveError('')
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const cleaned = {
       ...draft,
       ...Object.fromEntries(
@@ -102,16 +110,30 @@ export default function ProjectBriefPage() {
       ),
     }
     setDraft(cleaned)
-    updateEditedBrief(cleaned)
-    setIsEditing(false)
-    setSavedNotice(true)
-    setTimeout(() => setSavedNotice(false), 2500)
+    setSaveError('')
+    try {
+      const ok = await updateEditedBrief(cleaned)
+      if (ok === false) {
+        setSaveError('Failed to save changes. Please retry before exporting.')
+        return
+      }
+      setHasUnsavedEdits(false)
+      setIsEditing(false)
+      setSavedNotice(true)
+      setTimeout(() => setSavedNotice(false), 2500)
+    } catch {
+      setSaveError('Failed to save changes. Please retry before exporting.')
+    }
   }
 
-  const handleReset = () => {
+  const handleReset = async () => {
     const original = activeRecord.analysis.project_brief
     setDraft(original)
-    updateEditedBrief(original)
+    setSaveError('')
+    const ok = await updateEditedBrief(original)
+    if (ok !== false) {
+      setHasUnsavedEdits(false)
+    }
   }
 
   const buildMarkdown = () =>
@@ -218,9 +240,9 @@ export default function ProjectBriefPage() {
           </button>
           <button
             type="button"
-            disabled={Boolean(exportingFormat)}
+            disabled={Boolean(exportingFormat) || hasUnsavedEdits}
             onClick={() => handleExportDocument('pdf')}
-            className="btn-primary py-2 text-xs disabled:opacity-60"
+            className="btn-primary py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
           >
             {exportingFormat === 'pdf' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -231,9 +253,9 @@ export default function ProjectBriefPage() {
           </button>
           <button
             type="button"
-            disabled={Boolean(exportingFormat)}
+            disabled={Boolean(exportingFormat) || hasUnsavedEdits}
             onClick={() => handleExportDocument('docx')}
-            className="btn-secondary py-2 text-xs disabled:opacity-60"
+            className="btn-secondary py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
           >
             {exportingFormat === 'docx' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -244,6 +266,20 @@ export default function ProjectBriefPage() {
           </button>
         </div>
       </div>
+
+      {(hasUnsavedEdits || saveError) && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            saveError
+              ? 'border-rose-200 bg-rose-50 text-rose-800'
+              : 'border-amber-200 bg-amber-50 text-amber-900'
+          }`}
+        >
+          {saveError ||
+            'You have unsaved edits. Save your changes before exporting to PDF or DOCX.'}
+        </div>
+      )}
 
       {showPreview && (
         <div className="card border-2 border-brand-200 bg-white p-6 space-y-5">

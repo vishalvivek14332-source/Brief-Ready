@@ -239,6 +239,7 @@ export function AnalysisProvider({ children }) {
       setRecentRecords((prev) =>
         prev.map((r) => (r.id === recordId ? authoritative : r))
       )
+      return true
     } catch (err) {
       setSyncError(formatApiError(err))
       if (prevRecord) {
@@ -247,14 +248,20 @@ export function AnalysisProvider({ children }) {
           prev.map((r) => (r.id === recordId ? prevRecord : r))
         )
       }
+      return false
     }
   }
 
   const updateEditedBrief = (updatedBrief) => {
-    if (!activeRecord) return
+    if (!activeRecord) return Promise.resolve(false)
     const prevRecord = activeRecord
     const optimistic = { ...activeRecord, editedBrief: updatedBrief }
-    syncRecordPatch(activeRecord.id, { editedBrief: updatedBrief }, optimistic, prevRecord)
+    return syncRecordPatch(
+      activeRecord.id,
+      { editedBrief: updatedBrief },
+      optimistic,
+      prevRecord
+    )
   }
 
   const toggleDeliverableStatus = (deliverableId) => {

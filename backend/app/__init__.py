@@ -45,6 +45,8 @@ def create_app(
     gemini_client: GeminiClient | None = None,
     ratelimit_enabled: bool | None = None,
     analyze_rate_limit: str | None = None,
+    document_extract_rate_limit: str | None = None,
+    export_rate_limit: str | None = None,
     auth_login_rate_limit: str | None = None,
     auth_signup_rate_limit: str | None = None,
     auth_password_rate_limit: str | None = None,
@@ -57,6 +59,7 @@ def create_app(
     session_cookie_secure: bool | None = None,
     session_cookie_samesite: str | None = None,
     frontend_dist_dir: str | Path | None = None,
+    max_json_content_length: int | None = None,
 ) -> Flask:
     """Create and configure the Flask application."""
     effective_env = (
@@ -130,6 +133,42 @@ def create_app(
     app.register_blueprint(documents_bp)
 
     _CSRF_EXEMPT_PATHS = frozenset({"/api/auth/login", "/api/auth/signup"})
+    json_size_limit = (
+        settings.MAX_JSON_CONTENT_LENGTH
+        if max_json_content_length is None
+        else max_json_content_length
+    )
+
+    @app.before_request
+    def enforce_json_payload_limit():
+        if request.method not in ("POST", "PUT", "PATCH"):
+            return None
+        if not request.path.startswith("/api/"):
+            return None
+        if request.path == "/api/documents/extract":
+            return None
+        content_len = request.content_length
+        if content_len is not None and content_len > json_size_limit:
+            return (
+                jsonify(
+                    {
+                        "error": "Payload too large",
+                        "message": "The submitted JSON payload exceeds the maximum allowed size.",
+                    }
+                ),
+                413,
+            )
+        if content_len is None and len(request.get_data(cache=True)) > json_size_limit:
+            return (
+                jsonify(
+                    {
+                        "error": "Payload too large",
+                        "message": "The submitted JSON payload exceeds the maximum allowed size.",
+                    }
+                ),
+                413,
+            )
+        return None
 
     @app.before_request
     def enforce_csrf_protection():
@@ -191,6 +230,20 @@ def create_app(
         if auth_password_rate_limit is None
         else auth_password_rate_limit
     )
+    extract_limit = (
+        settings.DOCUMENT_EXTRACT_RATE_LIMIT
+        if document_extract_rate_limit is None
+        else document_extract_rate_limit
+    )
+    brief_export_limit = (
+        settings.EXPORT_RATE_LIMIT
+        if export_rate_limit is None
+        else export_rate_limit
+    )
+
+    def _user_or_ip_rate_limit_key() -> str:
+        uid = session.get("user_id")
+        return f"user:{uid}" if uid else get_remote_address()
 
     limiter = Limiter(
         key_func=get_remote_address,
@@ -211,6 +264,12 @@ def create_app(
     app.view_functions["auth.change_password"] = limiter.limit(password_limit)(
         app.view_functions["auth.change_password"]
     )
+    app.view_functions["documents.extract_uploaded_document"] = limiter.limit(
+        extract_limit, key_func=_user_or_ip_rate_limit_key
+    )(app.view_functions["documents.extract_uploaded_document"])
+    app.view_functions["analyses.export_analysis_brief"] = limiter.limit(
+        brief_export_limit, key_func=_user_or_ip_rate_limit_key
+    )(app.view_functions["analyses.export_analysis_brief"])
     app.extensions["limiter"] = limiter
 
     @app.after_request
@@ -219,6 +278,18 @@ def create_app(
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault(
             "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; "
+            "img-src 'self' data: blob:; "
+            "connect-src 'self'; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "frame-ancestors 'none'",
         )
         if effective_env == "production":
             response.headers.setdefault(

@@ -252,7 +252,7 @@ This repository includes a [`render.yaml`](render.yaml) Blueprint for a **single
 1. **`briefready-db` (Render PostgreSQL)** — Managed PostgreSQL database (`DATABASE_URL` injected automatically).
 2. **`briefready` (Python Web Service, Repository Root)**
    - **Build Command**: `pip install -r backend/requirements.txt && npm --prefix frontend install && npm --prefix frontend run build`
-   - **Start Command**: `gunicorn run:app --bind 0.0.0.0:$PORT --workers 2 --timeout 120`
+   - **Start Command**: `gunicorn run:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120`
    - **Health Check Path**: `/api/health`
 
 ### Manual Render Dashboard Steps
@@ -304,7 +304,7 @@ Cookie-authenticated `POST`, `PUT`, `PATCH`, and `DELETE` requests (except pre-a
 
 | Method | Path | Auth | Purpose & Key Responses |
 |---|---|---|---|
-| `GET` | `/api/health` | Public | Returns `{ status, service, gemini_configured, ai_provider, gemini_model }` (`200`). |
+| `GET` | `/api/health` | Public | Returns `{ status, service, gemini_configured, ai_provider, gemini_model, database_backend }` (`200`). |
 | `POST` | `/api/health/gemini` | Session + CSRF | Performs live Gemini model metadata check (`200` connected, `503` unconfigured, `502` unreachable). |
 
 ### Authentication & Account
@@ -324,11 +324,13 @@ Cookie-authenticated `POST`, `PUT`, `PATCH`, and `DELETE` requests (except pre-a
 
 | Method | Path | Auth | Purpose & Key Responses |
 |---|---|---|---|
-| `POST` | `/api/analyze` | Session + CSRF (Rate-limited) | Body: `{ request_text, analysis_type?: "quick" \| "standard" \| "deep" }`. Returns validated `AnalysisResult` JSON (`200`, `400` text validation, `422` unsupported `analysis_type` or evidence failure, `502`/`503`/`504`). |
+| `POST` | `/api/analyze` | Session + CSRF (Rate-limited) | Body: `{ request_text, analysis_type?: "quick" \| "standard" \| "deep" }`. Returns validated `AnalysisResult` JSON (`200`, `400` text validation, `413` oversized JSON, `422` unsupported `analysis_type` or evidence failure, `502`/`503`/`504`). |
+| `POST` | `/api/documents/extract` | Session + CSRF (Rate-limited) | Multipart `file` (`.pdf` or `.docx`, up to `5 MB`). Extracts text in memory (`200`, `400` invalid/oversized, `422` encrypted/corrupted/empty). |
 | `GET` | `/api/analyses` | Session | Query: `?limit=50&offset=0`. Returns `{ analyses, total, limit, offset }` scoped strictly to `session["user_id"]` (`200`). |
-| `POST` | `/api/analyses` | Session + CSRF | Body: `{ sourceText, analysis, analysisType?, editedBrief?, deliverables?, questionStates? }`. Persists record (`201`). |
+| `POST` | `/api/analyses` | Session + CSRF | Body: `{ sourceText, analysis, analysisType?, editedBrief?, deliverables?, questionStates?, conflictStates? }`. Persists record (`201`). |
 | `GET` | `/api/analyses/<analysis_id>` | Session | Returns `{ record }` if owned by current user, else `404`. |
-| `PATCH` | `/api/analyses/<analysis_id>` | Session + CSRF | Updates `editedBrief`, `deliverables`, or `questionStates` if owned by current user (`200`, `404`). |
+| `PATCH` | `/api/analyses/<analysis_id>` | Session + CSRF | Updates `editedBrief`, `deliverables`, `questionStates`, or `conflictStates` if owned by current user (`200`, `400`, `404`). |
+| `POST` | `/api/analyses/<analysis_id>/export` | Session + CSRF (Rate-limited) | Body: `{ format: "pdf" \| "docx", client_name? }`. Downloads formatted Project Brief (`200`, `400`, `404`). |
 | `DELETE` | `/api/analyses/<analysis_id>` | Session + CSRF | Deletes single owned analysis (`200`, `404`). |
 | `DELETE` | `/api/analyses` | Session + CSRF | Deletes all analyses owned by current user (`200`). |
 
@@ -341,23 +343,22 @@ BriefReady implements layered defences while clearly acknowledging its operation
 - **Authentication & Password Hashing**: Passwords are hashed with `werkzeug.security.generate_password_hash` and verified with `check_password_hash`; sessions use `HttpOnly` and `SameSite=Lax` cookies (`Secure=True` in production).
 - **User-Scoped Data Isolation**: All `/api/analyses` SQLite queries filter strictly by `user_id` from the server-side session; unauthorized cross-user access returns `404`.
 - **CSRF Protection**: Synchronizer token validation (`X-CSRF-Token` checked via `hmac.compare_digest` before mutations) with token rotation on login/signup/logout.
-- **Rate Limiting**: `Flask-Limiter` protects `/api/analyze`, `/api/auth/login`, `/api/auth/signup`, and `/api/auth/password`.
-- **Input & Upload Validation**: Client requests are bounded to `15`–`20,000` characters on both frontend and backend; file uploads are restricted to UTF-8 `.txt` and `.md` files under `100 KB` with binary/control-character rejection.
+- **Rate Limiting**: `Flask-Limiter` protects `/api/analyze`, `/api/documents/extract`, `/api/analyses/<id>/export`, `/api/auth/login`, `/api/auth/signup`, and `/api/auth/password`.
+- **Input & Upload Validation**: Client requests are bounded to `15`–`20,000` characters (`256 KB` JSON body limit); document uploads support `.pdf` and `.docx` up to `5 MB` (plus UTF-8 `.txt`/`.md` up to `100 KB`) with signature/MIME checks and in-memory extraction.
 - **Production Secret Guard**: Application startup fails with `RuntimeError` if `FLASK_ENV=production` and `FLASK_SECRET_KEY` is missing, weak, or a placeholder.
 - **Evidence & Contradiction Safeguards**: Deterministic Python + Pydantic validation rejects fabricated quotations, ungrounded deliverables, and confirmed contradictory requirements.
-- **Security Headers & Proxy Support**: Flask applies `ProxyFix` for reverse-proxy IP/TLS forwarding and sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` (in production).
-- **Production Rate-Limit Store**: Local development uses `memory://`; multi-worker Gunicorn deployments should configure a shared store (`RATELIMIT_STORAGE_URI=redis://...`).
+- **Security Headers & Proxy Support**: Flask applies `ProxyFix` for reverse-proxy IP/TLS forwarding and sets `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security` (in production).
+- **Production Rate-Limit Store**: Single-worker threaded Gunicorn (`--workers 1 --threads 4`) uses `memory://`; horizontal multi-instance deployments should configure a shared store (`RATELIMIT_STORAGE_URI=redis://...`).
 
 ---
 
 ## Testing and Quality Assurance
 
-The metrics below reflect the **latest verified Phase 8 audit results** (`FINAL_RELEASE_AUDIT.md`):
+The metrics below reflect the **latest verified pre-deployment results** (`BRIEFREADY_FINAL_VERIFICATION_REPORT.md`):
 
-- **Backend (`cd backend; .\.venv\Scripts\pytest.exe -q`)**: **95 passed**, 0 failed, 0 skipped.
-- **Frontend (`cd frontend; npm test`)**: **12 Vitest tests passed**, 0 failed.
-- **Production Build (`cd frontend; npm run build`)**: Succeeded with **zero Vite chunk-size warnings**. Entry JavaScript chunk: **246.33 kB** (**77.61 kB** gzipped), with 11 lazy-loaded route chunks and separate vendor chunks.
-- **Live Chrome Verification**: Tested all routes, Quick/Standard/Deep modes, user signup/login/account isolation, CSRF `403` enforcement, adversarial AI Scenarios A–F, and desktop (`1440×900`, `1280×800`), tablet (`768×1024`), and mobile (`390×844`, `375×812`) viewports with 0 failed chunks, 0 unexpected console/page errors, and 0 horizontal overflow.
+- **Backend (`cd backend; .\.venv\Scripts\pytest.exe -q`)**: **147 passed**, 0 failed, 0 skipped.
+- **Frontend (`cd frontend; npm test`)**: **22 Vitest tests passed** across 5 test files, 0 failed.
+- **Production Build (`cd frontend; npm run build`)**: Succeeded with **zero Vite chunk-size warnings**. Entry JavaScript chunk: **247.42 kB** (**77.99 kB** gzipped).
 
 ---
 

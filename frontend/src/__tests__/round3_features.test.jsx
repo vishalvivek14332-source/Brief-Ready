@@ -194,4 +194,62 @@ describe('Round 3 Features UI Integration', () => {
       })
     })
   })
+
+  it('blocks PDF/DOCX export during unsaved edits, keeps blocked on failed save, and re-enables after successful save', async () => {
+    const updateEditedBrief = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+
+    mockUseAnalysis.mockReturnValue({
+      activeRecord: CONFLICT_RECORD,
+      updateEditedBrief,
+    })
+
+    render(
+      <MemoryRouter>
+        <ProjectBriefPage />
+      </MemoryRouter>
+    )
+
+    const exportPdfBtn = screen.getByRole('button', { name: /Export PDF/i })
+    const exportDocxBtn = screen.getByRole('button', { name: /Export DOCX/i })
+    expect(exportPdfBtn).not.toBeDisabled()
+    expect(exportDocxBtn).not.toBeDisabled()
+
+    // Enter edit mode without editing yet: exports remain enabled
+    fireEvent.click(screen.getByRole('button', { name: /Edit Brief/i }))
+    expect(exportPdfBtn).not.toBeDisabled()
+
+    // Edit Overview field -> unsaved edits block PDF/DOCX export while .md still works
+    const textareas = document.querySelectorAll('textarea')
+    fireEvent.change(textareas[0], { target: { value: 'Updated overview draft.' } })
+    expect(exportPdfBtn).toBeDisabled()
+    expect(exportDocxBtn).toBeDisabled()
+    expect(
+      screen.getByText(/You have unsaved edits\. Save your changes before exporting/i)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Download \.md/i })).not.toBeDisabled()
+
+    // First save fails -> exports must remain blocked
+    fireEvent.click(screen.getByRole('button', { name: /Save Edits/i }))
+    await waitFor(() => {
+      expect(updateEditedBrief).toHaveBeenCalledTimes(1)
+    })
+    expect(exportPdfBtn).toBeDisabled()
+    expect(exportDocxBtn).toBeDisabled()
+    expect(
+      screen.getByText(/Failed to save changes\. Please retry before exporting\./i)
+    ).toBeInTheDocument()
+
+    // Second save succeeds -> exports re-enabled
+    fireEvent.click(screen.getByRole('button', { name: /Save Edits/i }))
+    await waitFor(() => {
+      expect(updateEditedBrief).toHaveBeenCalledTimes(2)
+    })
+    await waitFor(() => {
+      expect(exportPdfBtn).not.toBeDisabled()
+      expect(exportDocxBtn).not.toBeDisabled()
+    })
+  })
 })

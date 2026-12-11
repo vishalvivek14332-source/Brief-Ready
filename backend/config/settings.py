@@ -20,6 +20,10 @@ class Settings:
     )
     RATELIMIT_STORAGE_URI: str = os.getenv("RATELIMIT_STORAGE_URI", "memory://").strip()
     ANALYZE_RATE_LIMIT: str = os.getenv("ANALYZE_RATE_LIMIT", "10 per minute").strip()
+    DOCUMENT_EXTRACT_RATE_LIMIT: str = os.getenv(
+        "DOCUMENT_EXTRACT_RATE_LIMIT", "15 per minute"
+    ).strip()
+    EXPORT_RATE_LIMIT: str = os.getenv("EXPORT_RATE_LIMIT", "15 per minute").strip()
     AUTH_LOGIN_RATE_LIMIT: str = os.getenv(
         "AUTH_LOGIN_RATE_LIMIT", "10 per minute"
     ).strip()
@@ -56,6 +60,9 @@ class Settings:
     ]
     MIN_REQUEST_CHARS: int = int(os.getenv("MIN_REQUEST_CHARS", "15"))
     MAX_REQUEST_CHARS: int = int(os.getenv("MAX_REQUEST_CHARS", "20000"))
+    MAX_JSON_CONTENT_LENGTH: int = int(
+        os.getenv("MAX_JSON_CONTENT_LENGTH", str(256 * 1024))
+    )  # 256 KB limit for ordinary JSON endpoints
     MAX_CONTENT_LENGTH: int = 6 * 1024 * 1024  # 6 MB HTTP payload limit (supports 5 MB PDF/DOCX uploads)
 
 

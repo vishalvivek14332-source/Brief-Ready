@@ -1,5 +1,7 @@
 import json
+import pytest
 from app import create_app
+from app.services import AnalysisService
 from app.validators import validate_analysis_payload
 
 
@@ -311,3 +313,93 @@ def test_conflict_status_updates_and_user_isolation(tmp_path):
     persisted = fetched.get_json()["record"]["conflictStates"]
     assert persisted["conflict-0"]["status"] == "resolved"
     assert persisted["conflict-1"]["status"] == "needs_client_clarification"
+
+
+class _MockGemini:
+    def __init__(self, payload: dict):
+        self.payload = payload
+
+    def is_configured(self) -> bool:
+        return True
+
+    def generate_json(self, system_prompt: str, user_prompt: str, **_kwargs) -> str:
+        return json.dumps(self.payload)
+
+
+@pytest.mark.parametrize(
+    "source_text,confirmed_items",
+    [
+        (
+            "Customers should be able to create accounts. Customers must be able to create accounts before placing orders.",
+            [
+                {
+                    "requirement": "Customer account creation before placing orders",
+                    "evidence": [
+                        "Customers should be able to create accounts",
+                        "Customers must be able to create accounts before placing orders.",
+                    ],
+                    "category": "functional",
+                    "explanation": "Compatible statements refining the same account creation requirement.",
+                }
+            ],
+        ),
+        (
+            "The application should support desktop browsers. The application should also support mobile browsers.",
+            [
+                {
+                    "requirement": "Desktop browser support",
+                    "evidence": "support desktop browsers",
+                    "category": "technical",
+                    "explanation": "Explicitly requested desktop support.",
+                },
+                {
+                    "requirement": "Mobile browser support",
+                    "evidence": "support mobile browsers",
+                    "category": "technical",
+                    "explanation": "Compatible mobile web support.",
+                },
+            ],
+        ),
+        (
+            "Customers can view their order history. Customers can access their previous orders.",
+            [
+                {
+                    "requirement": "View order history / previous orders",
+                    "evidence": [
+                        "Customers can view their order history",
+                        "Customers can access their previous orders.",
+                    ],
+                    "category": "functional",
+                    "explanation": "Compatible overlapping phrasing for viewing past orders.",
+                }
+            ],
+        ),
+    ],
+)
+def test_compatible_duplicate_and_overlapping_requirements_not_classified_as_contradictions(
+    source_text: str, confirmed_items: list[dict]
+):
+    payload = {
+        "project_title": "Customer Portal",
+        "project_overview": "Portal with compatible requirements.",
+        "confirmed_requirements": confirmed_items,
+        "unclear_requirements": [],
+        "contradictions": [],
+        "missing_requirements": [],
+        "vague_terms": [],
+        "deliverables": [
+            {
+                "item": confirmed_items[0]["requirement"],
+                "source_requirement": confirmed_items[0]["requirement"],
+                "status": "pending",
+            }
+        ],
+        "clarification_questions": [],
+    }
+    service = AnalysisService(gemini_client=_MockGemini(payload))
+    result = service.analyze_request(source_text, analysis_type="standard")
+
+    assert result.contradictions == []
+    assert all(not u.is_contradiction for u in result.unclear_requirements)
+    assert len(result.confirmed_requirements) == len(confirmed_items)
+
