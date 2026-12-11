@@ -1,3 +1,4 @@
+import logging
 import time
 
 import httpx
@@ -6,6 +7,8 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from config.settings import settings
+
+logger = logging.getLogger(__name__)
 
 TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 
@@ -184,6 +187,14 @@ class GeminiClient:
                     if prepared_schema is not None and (
                         isinstance(schema_exc, ValueError) or is_api_400
                     ):
+                        logger.warning(
+                            "Gemini schema fallback triggered: model=%s attempt=%d/%d status_code=%s exception_type=%s",
+                            self.model,
+                            attempt,
+                            self.max_attempts,
+                            getattr(schema_exc, "code", None),
+                            type(schema_exc).__name__,
+                        )
                         # Fallback if the configured model/SDK rejects a schema feature
                         gen_config_kwargs.pop("response_schema", None)
                         response = client.models.generate_content(
@@ -209,20 +220,41 @@ class GeminiClient:
                 raise
             except Exception as exc:
                 last_exc = exc
-                if attempt < self.max_attempts and self._is_transient_error(exc):
-                    sleep_seconds = self.retry_backoff_seconds * attempt
-                    if deadline_monotonic is not None:
-                        remaining_after_error = deadline_monotonic - time.monotonic()
-                        if remaining_after_error <= sleep_seconds + 1.0:
-                            if self._is_timeout_error(exc):
-                                raise GeminiTimeoutError(
-                                    "The Gemini AI service timed out while analyzing the request. Please try again."
-                                ) from last_exc
-                            raise GeminiAPIError(
-                                "The Gemini AI service did not respond within the allowed time budget. Please try again."
-                            ) from last_exc
+                status_code = getattr(exc, "code", None)
+                api_status = getattr(exc, "status", None)
+                exc_type = type(exc).__name__
+                is_retryable = attempt < self.max_attempts and self._is_transient_error(exc)
+                sleep_seconds = self.retry_backoff_seconds * attempt
+                deadline_exhausted = False
+                if is_retryable and deadline_monotonic is not None:
+                    remaining_after_error = deadline_monotonic - time.monotonic()
+                    if remaining_after_error <= sleep_seconds + 1.0:
+                        deadline_exhausted = True
+
+                will_retry = is_retryable and not deadline_exhausted
+                log_fn = logger.warning if will_retry else logger.error
+                log_fn(
+                    "Gemini API call failed: model=%s attempt=%d/%d status_code=%s api_status=%s exception_type=%s will_retry=%s",
+                    self.model,
+                    attempt,
+                    self.max_attempts,
+                    status_code,
+                    api_status,
+                    exc_type,
+                    will_retry,
+                )
+
+                if will_retry:
                     time.sleep(sleep_seconds)
                     continue
+                if is_retryable and deadline_exhausted:
+                    if self._is_timeout_error(exc):
+                        raise GeminiTimeoutError(
+                            "The Gemini AI service timed out while analyzing the request. Please try again."
+                        ) from last_exc
+                    raise GeminiAPIError(
+                        "The Gemini AI service did not respond within the allowed time budget. Please try again."
+                    ) from last_exc
                 if self._is_timeout_error(exc):
                     raise GeminiTimeoutError(
                         "The Gemini AI service timed out while analyzing the request. Please try again."
