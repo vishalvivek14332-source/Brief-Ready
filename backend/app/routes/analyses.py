@@ -1,6 +1,9 @@
-from flask import Blueprint, current_app, jsonify, request, session
+import io
+
+from flask import Blueprint, current_app, jsonify, request, send_file, session
 
 from app.services.analyses_service import AnalysesService
+from app.services.brief_exporter import generate_brief_docx, generate_brief_pdf
 
 analyses_bp = Blueprint("analyses", __name__)
 
@@ -115,9 +118,16 @@ def get_analysis_record(analysis_id: str):
     return jsonify({"record": record}), 200
 
 
+VALID_CONFLICT_STATUSES = {
+    "unresolved",
+    "resolved",
+    "needs_client_clarification",
+}
+
+
 @analyses_bp.patch("/api/analyses/<analysis_id>")
 def update_analysis_record(analysis_id: str):
-    """Update edited brief, deliverables, or question states for an owned analysis."""
+    """Update edited brief, deliverables, question states, or conflict states for an owned analysis."""
     user_id, err = _require_user_id()
     if err is not None:
         return err
@@ -133,6 +143,23 @@ def update_analysis_record(analysis_id: str):
             ),
             400,
         )
+
+    if "conflictStates" in payload:
+        cs = payload.get("conflictStates")
+        if not isinstance(cs, dict) or any(
+            not isinstance(v, dict)
+            or v.get("status", "unresolved") not in VALID_CONFLICT_STATUSES
+            for v in cs.values()
+        ):
+            return (
+                jsonify(
+                    {
+                        "error": "Validation failed",
+                        "message": "conflictStates entries must use status: unresolved, resolved, or needs_client_clarification.",
+                    }
+                ),
+                400,
+            )
 
     service: AnalysesService = current_app.extensions["analyses_service"]
     record = service.update_for_user(user_id, analysis_id, payload)
@@ -181,3 +208,68 @@ def delete_all_user_analyses():
     service: AnalysesService = current_app.extensions["analyses_service"]
     count = service.delete_all_for_user(user_id)
     return jsonify({"deleted_count": count}), 200
+
+
+@analyses_bp.post("/api/analyses/<analysis_id>/export")
+def export_analysis_brief(analysis_id: str):
+    """Export an owned analysis as a formatted PDF or DOCX project brief."""
+    user_id, err = _require_user_id()
+    if err is not None:
+        return err
+
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return (
+            jsonify(
+                {
+                    "error": "Invalid request body",
+                    "message": "Please provide a valid JSON export request.",
+                }
+            ),
+            400,
+        )
+
+    export_format = str(payload.get("format") or "pdf").strip().lower()
+    if export_format not in {"pdf", "docx"}:
+        return (
+            jsonify(
+                {
+                    "error": "Unsupported export format",
+                    "message": "Export format must be 'pdf' or 'docx'.",
+                }
+            ),
+            400,
+        )
+
+    client_name = payload.get("client_name")
+    if client_name is not None and not isinstance(client_name, str):
+        client_name = str(client_name)
+    if isinstance(client_name, str) and len(client_name) > 120:
+        client_name = client_name[:120].strip()
+
+    service: AnalysesService = current_app.extensions["analyses_service"]
+    record = service.get_for_user(user_id, analysis_id)
+    if record is None:
+        return (
+            jsonify(
+                {
+                    "error": "Analysis not found",
+                    "message": "The requested analysis does not exist.",
+                }
+            ),
+            404,
+        )
+
+    if export_format == "pdf":
+        file_bytes, filename = generate_brief_pdf(record, client_name=client_name)
+        mimetype = "application/pdf"
+    else:
+        file_bytes, filename = generate_brief_docx(record, client_name=client_name)
+        mimetype = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    return send_file(
+        io.BytesIO(file_bytes),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=filename,
+    )

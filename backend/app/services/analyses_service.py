@@ -34,10 +34,24 @@ class AnalysesService:
                     edited_brief_json TEXT,
                     deliverables_json TEXT NOT NULL DEFAULT '[]',
                     question_states_json TEXT NOT NULL DEFAULT '{}',
+                    conflict_states_json TEXT NOT NULL DEFAULT '{}',
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
                 """
             )
+            if self.dialect == "postgresql":
+                conn.execute(
+                    "ALTER TABLE analyses ADD COLUMN IF NOT EXISTS conflict_states_json TEXT NOT NULL DEFAULT '{}'"
+                )
+            else:
+                cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(analyses)").fetchall()
+                }
+                if "conflict_states_json" not in cols:
+                    conn.execute(
+                        "ALTER TABLE analyses ADD COLUMN conflict_states_json TEXT NOT NULL DEFAULT '{}'"
+                    )
             conn.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_analyses_user_created
@@ -48,6 +62,7 @@ class AnalysesService:
 
     @staticmethod
     def _row_to_record(row: Any) -> dict[str, Any]:
+        raw_conflicts = row["conflict_states_json"] if "conflict_states_json" in row.keys() else "{}"
         return {
             "id": row["id"],
             "createdAt": row["created_at"],
@@ -62,6 +77,7 @@ class AnalysesService:
             ),
             "deliverables": json.loads(row["deliverables_json"]),
             "questionStates": json.loads(row["question_states_json"]),
+            "conflictStates": json.loads(raw_conflicts or "{}"),
         }
 
     def list_for_user(
@@ -118,6 +134,8 @@ class AnalysesService:
         deliverables = deliverables if isinstance(deliverables, list) else []
         question_states = payload.get("questionStates")
         question_states = question_states if isinstance(question_states, dict) else {}
+        conflict_states = payload.get("conflictStates")
+        conflict_states = conflict_states if isinstance(conflict_states, dict) else {}
 
         with self.db.connect() as conn:
             conn.execute(
@@ -125,9 +143,9 @@ class AnalysesService:
                 INSERT INTO analyses (
                     id, user_id, created_at, updated_at, analysis_type,
                     source_text, analysis_json, edited_brief_json,
-                    deliverables_json, question_states_json
+                    deliverables_json, question_states_json, conflict_states_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record_id,
@@ -140,6 +158,7 @@ class AnalysesService:
                     json.dumps(edited_brief) if edited_brief is not None else None,
                     json.dumps(deliverables),
                     json.dumps(question_states),
+                    json.dumps(conflict_states),
                 ),
             )
             conn.commit()
@@ -181,6 +200,16 @@ class AnalysesService:
                 if "questionStates" in updates and isinstance(updates["questionStates"], dict)
                 else existing["question_states_json"]
             )
+            existing_conflicts = (
+                existing["conflict_states_json"]
+                if "conflict_states_json" in existing.keys()
+                else "{}"
+            )
+            conflict_states_json = (
+                json.dumps(updates["conflictStates"])
+                if "conflictStates" in updates and isinstance(updates["conflictStates"], dict)
+                else existing_conflicts
+            )
 
             conn.execute(
                 """
@@ -188,7 +217,8 @@ class AnalysesService:
                 SET updated_at = ?,
                     edited_brief_json = ?,
                     deliverables_json = ?,
-                    question_states_json = ?
+                    question_states_json = ?,
+                    conflict_states_json = ?
                 WHERE id = ? AND user_id = ?
                 """,
                 (
@@ -196,6 +226,7 @@ class AnalysesService:
                     edited_brief_json,
                     deliverables_json,
                     question_states_json,
+                    conflict_states_json,
                     analysis_id,
                     user_id,
                 ),

@@ -20,7 +20,7 @@ import {
 import ErrorAlert from '../components/ErrorAlert'
 import PageBanner from '../components/PageBanner'
 import { useAnalysis } from '../hooks/useAnalysis'
-import { analyzeClientRequest, formatApiError } from '../services/api'
+import { analyzeClientRequest, extractDocumentText, formatApiError } from '../services/api'
 import { SAMPLE_REQUESTS } from '../utils/sampleRequests'
 
 const MIN_CHARS = 15
@@ -87,7 +87,9 @@ export default function NewAnalysisPage() {
     uiSettings.defaultAnalysisType || 'standard'
   )
   const [requestText, setRequestText] = useState('')
-  const [uploadedFileName, setUploadedFileName] = useState('')
+  const [uploadedFileMeta, setUploadedFileMeta] = useState(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [isExtracting, setIsExtracting] = useState(false)
   const [validationError, setValidationError] = useState('')
   const [apiError, setApiError] = useState(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -142,14 +144,35 @@ export default function NewAnalysisPage() {
 
   const handleClear = () => {
     setRequestText('')
-    setUploadedFileName('')
+    setUploadedFileMeta(null)
     setValidationError('')
     setApiError(null)
   }
 
-  const ALLOWED_EXTENSIONS = ['.txt', '.md']
+  const handleRemoveUploadedFile = () => {
+    setUploadedFileMeta(null)
+    setRequestText('')
+    setValidationError('')
+    setApiError(null)
+  }
+
+  const formatFileSize = (bytes) => {
+    if (!bytes && bytes !== 0) return ''
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  }
+
+  const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md']
+  const DOCUMENT_EXTENSIONS = ['.pdf', '.docx']
   const ALLOWED_MIME_TYPES = new Set([
     '',
+    'application/pdf',
+    'application/x-pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/zip',
+    'application/x-zip-compressed',
+    'application/octet-stream',
     'text/plain',
     'text/markdown',
     'text/x-markdown',
@@ -170,10 +193,7 @@ export default function NewAnalysisPage() {
     return false
   }
 
-  const handleFileChange = (e) => {
-    const inputEl = e.target
-    const file = inputEl.files?.[0]
-    inputEl.value = ''
+  const processSelectedFile = async (file) => {
     if (!file) return
 
     const lowerName = file.name.toLowerCase()
@@ -182,7 +202,7 @@ export default function NewAnalysisPage() {
 
     if (!hasValidExt || !hasValidMime) {
       setValidationError(
-        `Unsupported file "${file.name}". Please upload a plain text (.txt) or Markdown (.md) file.`
+        `Unsupported file "${file.name}". Please upload a .pdf, .docx, .txt, or .md file.`
       )
       return
     }
@@ -194,9 +214,50 @@ export default function NewAnalysisPage() {
       return
     }
 
+    const isDocument = DOCUMENT_EXTENSIONS.some((ext) => lowerName.endsWith(ext))
+    if (isDocument) {
+      if (file.size > 5 * 1024 * 1024) {
+        setValidationError(
+          'Document is too large. Please upload a .pdf or .docx file under 5 MB.'
+        )
+        return
+      }
+      setValidationError('')
+      setApiError(null)
+      setIsExtracting(true)
+      setUploadedFileMeta({
+        name: file.name,
+        type: lowerName.endsWith('.pdf') ? 'PDF' : 'DOCX',
+        size: file.size,
+        status: 'extracting',
+      })
+      try {
+        const res = await extractDocumentText(file)
+        setRequestText(res.extracted_text || '')
+        setUploadedFileMeta({
+          name: res.filename || file.name,
+          type: (res.file_type || (lowerName.endsWith('.pdf') ? 'pdf' : 'docx')).toUpperCase(),
+          size: res.file_size || file.size,
+          status: res.truncated ? 'truncated' : 'extracted',
+          characterCount: res.character_count,
+        })
+      } catch (err) {
+        setUploadedFileMeta({
+          name: file.name,
+          type: lowerName.endsWith('.pdf') ? 'PDF' : 'DOCX',
+          size: file.size,
+          status: 'error',
+        })
+        setApiError(formatApiError(err))
+      } finally {
+        setIsExtracting(false)
+      }
+      return
+    }
+
     if (file.size > 100 * 1024) {
       setValidationError(
-        'File is too large. Please upload a .txt or .md file under 100 KB.'
+        'Text file is too large. Please upload a .txt or .md file under 100 KB.'
       )
       return
     }
@@ -247,7 +308,13 @@ export default function NewAnalysisPage() {
         }
 
         setRequestText(content)
-        setUploadedFileName(file.name)
+        setUploadedFileMeta({
+          name: file.name,
+          type: lowerName.endsWith('.md') ? 'MD' : 'TXT',
+          size: file.size,
+          status: 'extracted',
+          characterCount: content.length,
+        })
         setValidationError('')
         setApiError(null)
       } catch {
@@ -255,6 +322,21 @@ export default function NewAnalysisPage() {
       }
     }
     reader.readAsArrayBuffer(file)
+  }
+
+  const handleFileChange = (e) => {
+    const inputEl = e.target
+    const file = inputEl.files?.[0]
+    inputEl.value = ''
+    processSelectedFile(file)
+  }
+
+  const handleDrop = (e) => {
+    e.preventDefault()
+    setIsDragging(false)
+    if (isLoading || isExtracting) return
+    const file = e.dataTransfer?.files?.[0]
+    processSelectedFile(file)
   }
 
   return (
@@ -353,30 +435,89 @@ export default function NewAnalysisPage() {
           </div>
 
           {inputMode === 'upload' && (
-            <div className="rounded-xl border-2 border-dashed border-brand-200 bg-brand-50/40 p-5 text-center">
-              <UploadCloud className="mx-auto h-8 w-8 text-brand-600" />
+            <div
+              onDragOver={(e) => {
+                e.preventDefault()
+                if (!isLoading && !isExtracting) setIsDragging(true)
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors ${
+                isDragging
+                  ? 'border-brand-500 bg-brand-100/60'
+                  : 'border-brand-200 bg-brand-50/40'
+              }`}
+            >
+              {isExtracting ? (
+                <Loader2 className="mx-auto h-8 w-8 animate-spin text-brand-600" />
+              ) : (
+                <UploadCloud className="mx-auto h-8 w-8 text-brand-600" />
+              )}
               <p className="mt-2 text-sm font-medium text-slate-800">
-                {uploadedFileName
-                  ? `Loaded: ${uploadedFileName}`
-                  : 'Upload a .txt or .md client brief file'}
+                {isExtracting
+                  ? `Extracting text from ${uploadedFileMeta?.name || 'document'}...`
+                  : 'Drag & drop a PDF or DOCX requirement document here'}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                File contents are read locally in your browser before analysis.
+                Supports .pdf and .docx (up to 5 MB), plus .txt and .md. You can review and edit extracted text below before analyzing.
               </p>
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".txt,.md,text/plain,text/markdown"
+                accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
                 onChange={handleFileChange}
                 className="sr-only"
               />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="btn-secondary mt-3 py-1.5 text-xs"
-              >
-                Choose File
-              </button>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={isLoading || isExtracting}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="btn-secondary py-1.5 text-xs disabled:opacity-50"
+                >
+                  {uploadedFileMeta ? 'Replace File' : 'Browse Files'}
+                </button>
+                {uploadedFileMeta && (
+                  <button
+                    type="button"
+                    disabled={isLoading || isExtracting}
+                    onClick={handleRemoveUploadedFile}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                  >
+                    Remove File
+                  </button>
+                )}
+              </div>
+
+              {uploadedFileMeta && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <span className="rounded-md bg-brand-100 px-2 py-0.5 font-semibold text-brand-800">
+                      {uploadedFileMeta.type}
+                    </span>
+                    <span className="font-medium text-slate-800">{uploadedFileMeta.name}</span>
+                    <span className="text-slate-400">
+                      ({formatFileSize(uploadedFileMeta.size)})
+                    </span>
+                  </div>
+                  <span
+                    className={`font-semibold ${
+                      uploadedFileMeta.status === 'error'
+                        ? 'text-rose-600'
+                        : uploadedFileMeta.status === 'truncated'
+                          ? 'text-amber-600'
+                          : 'text-emerald-600'
+                    }`}
+                  >
+                    {uploadedFileMeta.status === 'extracting' && 'Extracting...'}
+                    {uploadedFileMeta.status === 'extracted' &&
+                      `Extracted (${(uploadedFileMeta.characterCount || 0).toLocaleString()} chars)`}
+                    {uploadedFileMeta.status === 'truncated' &&
+                      'Extracted (truncated to 20,000 chars)'}
+                    {uploadedFileMeta.status === 'error' && 'Extraction failed'}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

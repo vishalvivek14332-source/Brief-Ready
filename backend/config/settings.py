@@ -56,7 +56,7 @@ class Settings:
     ]
     MIN_REQUEST_CHARS: int = int(os.getenv("MIN_REQUEST_CHARS", "15"))
     MAX_REQUEST_CHARS: int = int(os.getenv("MAX_REQUEST_CHARS", "20000"))
-    MAX_CONTENT_LENGTH: int = 128 * 1024  # 128 KB HTTP payload limit
+    MAX_CONTENT_LENGTH: int = 6 * 1024 * 1024  # 6 MB HTTP payload limit (supports 5 MB PDF/DOCX uploads)
 
 
 settings = Settings()

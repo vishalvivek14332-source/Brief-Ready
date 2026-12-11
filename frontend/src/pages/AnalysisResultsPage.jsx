@@ -30,10 +30,17 @@ const TABS = [
   { id: 'confirmed', label: 'Confirmed', icon: CheckCircle2 },
   { id: 'unclear', label: 'Unclear', icon: HelpCircle },
   { id: 'missing', label: 'Missing', icon: AlertTriangle },
+  { id: 'conflicts', label: 'Conflicts', icon: AlertCircle },
+]
+
+const CONFLICT_STATUS_OPTIONS = [
+  { value: 'unresolved', label: 'Unresolved' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'needs_client_clarification', label: 'Needs Client Clarification' },
 ]
 
 export default function AnalysisResultsPage() {
-  const { activeRecord } = useAnalysis()
+  const { activeRecord, updateConflictStatus } = useAnalysis()
   const [activeTab, setActiveTab] = useState('confirmed')
 
   if (!activeRecord) {
@@ -51,6 +58,8 @@ export default function AnalysisResultsPage() {
   const confirmed = analysis.confirmed_requirements || []
   const unclear = analysis.unclear_requirements || []
   const missing = analysis.missing_requirements || []
+  const conflicts = analysis.contradictions || []
+  const conflictStates = activeRecord.conflictStates || {}
   const vagueTerms = analysis.vague_terms || []
   const total = confirmed.length + unclear.length + missing.length
 
@@ -152,7 +161,9 @@ export default function AnalysisResultsPage() {
                   ? unclear.length
                   : id === 'missing'
                     ? missing.length
-                    : null
+                    : id === 'conflicts'
+                      ? conflicts.length
+                      : null
             return (
               <button
                 key={id}
@@ -532,6 +543,135 @@ export default function AnalysisResultsPage() {
                   </p>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Conflicts Tab */}
+      {activeTab === 'conflicts' && (
+        <section className="space-y-4">
+          <div className="rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-3 text-xs text-rose-900">
+            <strong>Detected Requirement Conflicts:</strong> Mutually incompatible or
+            overlapping statements identified across the client request. Review each
+            conflict and update its resolution status before exporting your Project Brief.
+          </div>
+
+          {conflicts.length === 0 ? (
+            <div className="card p-6 text-sm text-slate-600">
+              No requirement conflicts or contradictions were detected in this request.
+            </div>
+          ) : (
+            <div className="grid gap-4">
+              {conflicts.map((conflict, idx) => {
+                const conflictKey = `conflict-${idx}`
+                const savedStatus =
+                  conflictStates[conflictKey]?.status || conflict.status || 'unresolved'
+                const refs = conflict.conflicting_requirements || []
+                const stmtA = refs[0] || { requirement: 'Statement A', evidence: '' }
+                const stmtB = refs[1] || { requirement: 'Statement B', evidence: '' }
+                const title =
+                  conflict.title || `${stmtA.requirement} vs. ${stmtB.requirement}`
+                const severity = (conflict.severity || 'high').toLowerCase()
+
+                return (
+                  <div key={conflictKey} className="card border-l-4 border-l-rose-500 p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-semibold text-slate-900">{title}</h3>
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium capitalize text-slate-700">
+                            {conflict.category || 'other'}
+                          </span>
+                          {conflict.is_duplicate && (
+                            <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-medium text-indigo-800">
+                              Duplicate / Overlap
+                            </span>
+                          )}
+                          <StatusBadge variant={severity}>
+                            {severity} severity
+                          </StatusBadge>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor={`conflict-status-${idx}`}
+                          className="text-xs font-medium text-slate-500"
+                        >
+                          Status:
+                        </label>
+                        <select
+                          id={`conflict-status-${idx}`}
+                          value={savedStatus}
+                          onChange={(e) =>
+                            updateConflictStatus?.(conflictKey, e.target.value)
+                          }
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                        >
+                          {CONFLICT_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 p-3">
+                        <p className="text-xs font-semibold text-rose-900">
+                          First Conflicting Statement
+                        </p>
+                        <p className="mt-1 text-sm font-medium text-slate-800">
+                          {stmtA.requirement}
+                        </p>
+                        {stmtA.evidence && (
+                          <p className="mt-1.5 text-xs italic text-slate-600">
+                            &ldquo;{stmtA.evidence}&rdquo;
+                          </p>
+                        )}
+                      </div>
+                      <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 p-3">
+                        <p className="text-xs font-semibold text-rose-900">
+                          Second Conflicting Statement
+                        </p>
+                        <p className="mt-1 text-sm font-medium text-slate-800">
+                          {stmtB.requirement}
+                        </p>
+                        {stmtB.evidence && (
+                          <p className="mt-1.5 text-xs italic text-slate-600">
+                            &ldquo;{stmtB.evidence}&rdquo;
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {Array.isArray(conflict.evidence) && conflict.evidence.length > 0 && (
+                      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                          <Quote className="h-3.5 w-3.5 text-rose-600" />
+                          Source Evidence
+                        </p>
+                        <ul className="space-y-1 text-xs italic text-slate-700">
+                          {conflict.evidence.map((ev, evIdx) => (
+                            <li key={evIdx}>&ldquo;{ev}&rdquo;</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <p className="mt-3 text-sm text-slate-700">
+                      <strong className="font-semibold text-slate-900">Why it conflicts:</strong>{' '}
+                      {conflict.explanation}
+                    </p>
+                    <p className="mt-2 rounded-lg bg-brand-50/70 px-3 py-2 text-xs text-brand-900">
+                      <strong>Suggested Clarification Question:</strong>{' '}
+                      {conflict.clarification_question}
+                    </p>
+                  </div>
+                )
+              })}
             </div>
           )}
         </section>

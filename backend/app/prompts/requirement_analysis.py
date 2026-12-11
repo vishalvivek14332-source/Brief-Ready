@@ -13,11 +13,11 @@ CORE RULES (STRICTLY ENFORCED):
    - unclear_requirements: mentioned in the client text, but vague, subjective, contradictory, or insufficiently specific to estimate or implement without clarification.
 5. CONTRADICTORY OR INCOMPATIBLE REQUIREMENTS (STRICTLY ENFORCED):
    - Examine relationships BETWEEN requirements across separate sentences and paragraphs—not just individual sentences.
-   - Detect direct contradictions, architectural incompatibilities, conflicting platform/technology constraints, conflicting authentication or security rules, conflicting hosting/infrastructure mandates, incompatible performance vs cost constraints, conflicting access/availability rules (e.g., 100% offline vs mandatory worldwide real-time access), and conflicting scope/delivery constraints—even when expressed neutrally without words like "conflict" or "contradiction".
+   - Detect direct contradictions, architectural incompatibilities, conflicting platform/technology constraints, conflicting authentication or security/privacy rules, conflicting hosting/infrastructure or dependency mandates, incompatible performance vs cost/budget constraints, conflicting timelines/deadlines, conflicting access/availability rules (e.g., 100% offline vs mandatory worldwide real-time access), and duplicate/overlapping conflicting requirements—even when expressed neutrally without words like "conflict" or "contradiction".
    - IMPORTANT DISTINCTION: Not every tension, missing detail, dependency, or difficult requirement is a contradiction. If two requirements might coexist with clarification, classify them in `unclear_requirements` with `"is_contradiction": false`. Ordinary scheduling conflicts, calendar overlaps, appointment conflicts, and multiple simultaneous events MUST NOT be treated as software requirement contradictions unless the project requirements themselves are incompatible.
-   - For each genuine contradiction:
+   - For each genuine contradiction (or conflicting duplicate/overlap):
      - Add an entry to `unclear_requirements` with `"is_contradiction": true`, `"severity": "high" | "medium" | "low"`, and `"conflicting_requirements"` listing each incompatible side with its own exact verbatim `"evidence"` substring.
-     - Also add a matching structured entry to `"contradictions"` with `"conflicting_requirements"`, `"evidence"` (verbatim substrings), `"explanation"`, `"severity"`, and `"clarification_question"`.
+     - Also add a matching structured entry to `"contradictions"` with `"title"`, `"category"` (`"functional" | "technology" | "platform" | "deadline" | "budget" | "security" | "dependency" | "performance" | "duplicate"`), `"conflicting_requirements"`, `"evidence"` (verbatim substrings), `"explanation"`, `"severity"`, `"clarification_question"`, `"status": "unresolved"`, and `"is_duplicate"` (`true` only for duplicate/overlapping requirements).
      - Attach exact verbatim `evidence` quoting ONLY the conflicting phrases (do NOT include unrelated non-conflicting features in the contradiction `evidence`).
      - NEVER place any conflicting/incompatible requirement in `confirmed_requirements` until resolved.
      - NEVER generate `deliverables` from contradictory or unresolved requirements (neither directly nor by paraphrasing/combining them).
@@ -65,6 +65,8 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no commen
   ],
   "contradictions": [
     {
+      "title": "Short descriptive title for the conflict",
+      "category": "functional | technology | platform | deadline | budget | security | dependency | performance | duplicate",
       "conflicting_requirements": [
         {
           "requirement": "First conflicting requirement",
@@ -81,7 +83,9 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no commen
       ],
       "explanation": "Why these requirements cannot coexist without clarification",
       "severity": "high",
-      "clarification_question": "Specific question to resolve the contradiction"
+      "clarification_question": "Specific question to resolve the contradiction",
+      "status": "unresolved",
+      "is_duplicate": false
     }
   ],
   "missing_requirements": [

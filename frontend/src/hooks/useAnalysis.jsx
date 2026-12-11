@@ -298,6 +298,26 @@ export function AnalysisProvider({ children }) {
     )
   }
 
+  const updateConflictStatus = (conflictKey, status) => {
+    if (!activeRecord) return
+    const prevRecord = activeRecord
+    const existing = activeRecord.conflictStates || {}
+    const updatedStates = {
+      ...existing,
+      [conflictKey]: {
+        status,
+        updatedAt: new Date().toISOString(),
+      },
+    }
+    const optimistic = { ...activeRecord, conflictStates: updatedStates }
+    syncRecordPatch(
+      activeRecord.id,
+      { conflictStates: updatedStates },
+      optimistic,
+      prevRecord
+    )
+  }
+
   const deleteSingleAnalysis = async (analysisId) => {
     setSyncError(null)
     try {
@@ -357,6 +377,7 @@ export function AnalysisProvider({ children }) {
         updateEditedBrief,
         toggleDeliverableStatus,
         updateQuestionState,
+        updateConflictStatus,
         deleteSingleAnalysis,
         clearAllHistory,
       }}

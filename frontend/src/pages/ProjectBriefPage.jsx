@@ -9,11 +9,13 @@ import {
   Copy,
   Download,
   Edit3,
+  Eye,
   FileText,
   HelpCircle,
   History,
   Info,
   Lightbulb,
+  Loader2,
   RotateCcw,
   Save,
   Settings2,
@@ -21,11 +23,14 @@ import {
   Star,
   Target,
   Users,
+  X,
   Zap,
 } from 'lucide-react'
 import EmptyState from '../components/EmptyState'
+import ErrorAlert from '../components/ErrorAlert'
 import PageBanner from '../components/PageBanner'
 import { useAnalysis } from '../hooks/useAnalysis'
+import { exportProjectBrief, formatApiError } from '../services/api'
 
 const LIST_SECTIONS = [
   { key: 'confirmed_objectives', label: '1. Project Objectives', icon: Target },
@@ -55,6 +60,10 @@ export default function ProjectBriefPage() {
   const [isEditing, setIsEditing] = useState(false)
   const [savedNotice, setSavedNotice] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [clientName, setClientName] = useState('')
+  const [showPreview, setShowPreview] = useState(false)
+  const [exportingFormat, setExportingFormat] = useState('')
+  const [exportError, setExportError] = useState(null)
 
   useEffect(() => {
     if (activeRecord) {
@@ -142,13 +151,162 @@ export default function ProjectBriefPage() {
     URL.revokeObjectURL(url)
   }
 
+  const handleExportDocument = async (format) => {
+    setExportError(null)
+    setExportingFormat(format)
+    try {
+      const { blob, filename } = await exportProjectBrief(activeRecord.id, {
+        format,
+        clientName: clientName.trim(),
+      })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setExportError(formatApiError(err))
+    } finally {
+      setExportingFormat('')
+    }
+  }
+
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <PageBanner
         icon={FileText}
         title="Project Brief"
-        subtitle="A clear and structured summary of your client's requirements."
+        subtitle="Review, preview, and export a client-ready Project Brief in PDF, DOCX, or Markdown."
       />
+
+      {exportError && (
+        <ErrorAlert
+          title={exportError.title}
+          message={exportError.message}
+          details={exportError.details}
+        />
+      )}
+
+      {/* Export Controls Bar */}
+      <div className="card flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex-1 max-w-sm">
+          <label
+            htmlFor="brief-client-name"
+            className="block text-xs font-semibold text-slate-700"
+          >
+            Client Name (Optional — for Cover Page)
+          </label>
+          <input
+            id="brief-client-name"
+            type="text"
+            maxLength={120}
+            value={clientName}
+            onChange={(e) => setClientName(e.target.value)}
+            placeholder="e.g. Acme Retail Ltd."
+            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowPreview((v) => !v)}
+            className="btn-secondary py-2 text-xs"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            {showPreview ? 'Hide Preview' : 'Preview Brief'}
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(exportingFormat)}
+            onClick={() => handleExportDocument('pdf')}
+            className="btn-primary py-2 text-xs disabled:opacity-60"
+          >
+            {exportingFormat === 'pdf' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            Export PDF
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(exportingFormat)}
+            onClick={() => handleExportDocument('docx')}
+            className="btn-secondary py-2 text-xs disabled:opacity-60"
+          >
+            {exportingFormat === 'docx' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            Export DOCX
+          </button>
+        </div>
+      </div>
+
+      {showPreview && (
+        <div className="card border-2 border-brand-200 bg-white p-6 space-y-5">
+          <div className="flex items-start justify-between border-b border-slate-200 pb-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-brand-700">
+                BriefReady Document Preview
+              </p>
+              <h2 className="mt-1 text-xl font-bold text-slate-900">
+                {activeRecord.analysis.project_title}
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {clientName.trim() ? `Prepared for ${clientName.trim()} • ` : ''}
+                Generated {new Date().toLocaleDateString()} •{' '}
+                {(activeRecord.analysisType || 'standard').toUpperCase()} Mode
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPreview(false)}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              aria-label="Close Preview"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2 text-xs text-slate-700">
+            <div className="rounded-xl bg-slate-50 p-4">
+              <h3 className="font-bold text-slate-900">Project Overview</h3>
+              <p className="mt-1.5 leading-relaxed">{draft.project_overview}</p>
+            </div>
+            <div className="rounded-xl bg-slate-50 p-4">
+              <h3 className="font-bold text-slate-900">
+                Summary Counts &amp; Conflicts
+              </h3>
+              <ul className="mt-1.5 space-y-1">
+                <li>
+                  • Confirmed Requirements:{' '}
+                  {(activeRecord.analysis.confirmed_requirements || []).length}
+                </li>
+                <li>
+                  • Unclear Requirements:{' '}
+                  {(activeRecord.analysis.unclear_requirements || []).length}
+                </li>
+                <li>
+                  • Missing Information:{' '}
+                  {(activeRecord.analysis.missing_requirements || []).length ||
+                    'To Be Confirmed'}
+                </li>
+                <li>
+                  • Detected Conflicts:{' '}
+                  {(activeRecord.analysis.contradictions || []).length}
+                </li>
+                <li>
+                  • Clarification Questions:{' '}
+                  {(activeRecord.analysis.clarification_questions || []).length}
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Top Overview + Key Details */}
       <div className="grid gap-6 lg:grid-cols-12">

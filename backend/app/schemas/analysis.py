@@ -104,9 +104,30 @@ class UnclearRequirement(BaseModel):
         return _normalize_evidence_payload(data)
 
 
-class ContradictionItem(BaseModel):
-    """Explicit structured representation of mutually incompatible requirements."""
+ConflictCategory = Literal[
+    "functional",
+    "technology",
+    "platform",
+    "deadline",
+    "budget",
+    "security",
+    "dependency",
+    "performance",
+    "duplicate",
+    "other",
+]
+ConflictResolutionStatus = Literal[
+    "unresolved",
+    "resolved",
+    "needs_client_clarification",
+]
 
+
+class ContradictionItem(BaseModel):
+    """Explicit structured representation of mutually incompatible or duplicate requirements."""
+
+    title: str = ""
+    category: ConflictCategory = "other"
     conflicting_requirements: list[ConflictingRequirementRef] = Field(
         ..., min_length=2
     )
@@ -114,6 +135,16 @@ class ContradictionItem(BaseModel):
     explanation: str = Field(..., min_length=1)
     severity: Literal["high", "medium", "low"] = "high"
     clarification_question: str = Field(..., min_length=1)
+    status: ConflictResolutionStatus = "unresolved"
+    is_duplicate: bool = False
+
+    @model_validator(mode="after")
+    def populate_default_title(self) -> "ContradictionItem":
+        if not self.title.strip() and len(self.conflicting_requirements) >= 2:
+            a = self.conflicting_requirements[0].requirement.strip()
+            b = self.conflicting_requirements[1].requirement.strip()
+            self.title = f"{a} vs. {b}"
+        return self
 
 
 class MissingRequirement(BaseModel):

@@ -64,6 +64,9 @@ export function clearCsrfToken() {
 }
 
 apiClient.interceptors.request.use(async (config) => {
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData && config.headers) {
+    delete config.headers['Content-Type']
+  }
   const method = (config.method || 'get').toLowerCase()
   const url = config.url || ''
   if (MUTATING_METHODS.has(method) && !CSRF_EXEMPT_ENDPOINTS.has(url)) {
@@ -236,4 +239,47 @@ export async function deleteAnalysisRecord(analysisId) {
 export async function deleteAllAnalysisRecords() {
   const response = await apiClient.delete('/analyses')
   return response.data
+}
+
+export async function extractDocumentText(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await apiClient.post('/documents/extract', formData, {
+    headers: {
+      'Content-Type': 'multipart/form-data',
+    },
+  })
+  return response.data
+}
+
+export async function exportProjectBrief(analysisId, { format = 'pdf', clientName = '' } = {}) {
+  try {
+    const response = await apiClient.post(
+      `/analyses/${encodeURIComponent(analysisId)}/export`,
+      {
+        format,
+        client_name: clientName || undefined,
+      },
+      {
+        responseType: 'blob',
+      }
+    )
+    const disposition = response.headers?.['content-disposition'] || ''
+    const match = disposition.match(/filename="?([^";]+)"?/i)
+    const filename = match?.[1] || `project-brief.${format}`
+    return {
+      blob: response.data,
+      filename,
+    }
+  } catch (err) {
+    if (typeof Blob !== 'undefined' && err?.response?.data instanceof Blob) {
+      try {
+        const text = await err.response.data.text()
+        err.response.data = JSON.parse(text)
+      } catch {
+        // Leave original response data if not JSON
+      }
+    }
+    throw err
+  }
 }

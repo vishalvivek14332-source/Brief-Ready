@@ -9,7 +9,7 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from app.routes import analyses_bp, analyze_bp, auth_bp, health_bp
+from app.routes import analyses_bp, analyze_bp, auth_bp, documents_bp, health_bp
 from app.services import AnalysesService, AnalysisService, GeminiClient
 from app.services.auth_service import AuthService
 from config.settings import settings
@@ -127,6 +127,7 @@ def create_app(
     app.register_blueprint(auth_bp)
     app.register_blueprint(analyses_bp)
     app.register_blueprint(analyze_bp)
+    app.register_blueprint(documents_bp)
 
     _CSRF_EXEMPT_PATHS = frozenset({"/api/auth/login", "/api/auth/signup"})
 
