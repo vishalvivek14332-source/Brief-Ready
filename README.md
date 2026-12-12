@@ -307,8 +307,8 @@ BriefReady includes an optional, environment-configured **Judge Demo Account** s
 ### How Judges Access the Demo Account
 
 1. Open the `/login` page.
-2. Locate the **Try BriefReady as a Judge** panel below the sign-in form.
-3. Copy the displayed demo email and password or click **Login with Demo Account** to sign in immediately.
+2. Click the **Continue as Guest (Demo)** button below **Sign In** (*"Explore BriefReady without creating an account."*).
+3. BriefReady authenticates the preconfigured demo session through the standard login and CSRF flow without displaying credentials in the UI.
 4. Explore the pre-seeded `[Demo Sample]` analyses (including a standard portal request and a deep-analysis request containing requirement conflicts), edit briefs, toggle deliverables, or run new Standard/Deep analyses.
 
 ### Provisioning & Sample Data

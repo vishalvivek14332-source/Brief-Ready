@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
-  Check,
-  Copy,
   Eye,
   EyeOff,
   FileCheck2,
@@ -11,7 +9,7 @@ import {
   Loader2,
   Lock,
   Mail,
-  Sparkles,
+  UserRound,
 } from 'lucide-react'
 import AuthBrandingPanel from '../components/AuthBrandingPanel'
 import ErrorAlert from '../components/ErrorAlert'
@@ -31,54 +29,55 @@ export default function LoginPage() {
   const [validationError, setValidationError] = useState('')
   const [apiError, setApiError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
-  const [demoInfo, setDemoInfo] = useState(null)
+  const [demoAvailable, setDemoAvailable] = useState(false)
   const [demoSubmitting, setDemoSubmitting] = useState(false)
-  const [copiedField, setCopiedField] = useState('')
+  const isDemoSubmittingRef = useRef(false)
 
   useEffect(() => {
     let active = true
     fetchDemoAccount()
       .then((data) => {
-        if (active && data?.enabled && data?.email && data?.password) {
-          setDemoInfo(data)
+        if (active) {
+          setDemoAvailable(Boolean(data?.enabled && data?.email && data?.password))
         }
       })
       .catch(() => {
-        // Silently ignore if demo endpoint is unavailable
+        if (active) {
+          setDemoAvailable(false)
+        }
       })
     return () => {
       active = false
     }
   }, [])
 
-  const handleCopyDemo = async (field, value) => {
-    if (!value) return
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopiedField(field)
-      setTimeout(() => {
-        setCopiedField((prev) => (prev === field ? '' : prev))
-      }, 2000)
-    } catch {
-      // Clipboard API unavailable in non-secure test contexts
-    }
-  }
-
-  const handleDemoLogin = async () => {
-    if (!demoInfo || submitting || demoSubmitting) return
+  const handleGuestLogin = async () => {
+    if (isDemoSubmittingRef.current || submitting || demoSubmitting) return
+    isDemoSubmittingRef.current = true
     setApiError(null)
     setValidationError('')
     setDemoSubmitting(true)
     try {
+      const demoConfig = await fetchDemoAccount()
+      if (!demoConfig?.enabled || !demoConfig?.email || !demoConfig?.password) {
+        setDemoAvailable(false)
+        setApiError({
+          title: 'Guest Demo Unavailable',
+          message: 'Guest demo access is currently disabled or unavailable.',
+          details: [],
+        })
+        return
+      }
       await login({
-        email: demoInfo.email,
-        password: demoInfo.password,
+        email: demoConfig.email,
+        password: demoConfig.password,
         rememberMe: true,
       })
       navigate(redirectTo, { replace: true })
     } catch (error) {
       setApiError(formatApiError(error))
     } finally {
+      isDemoSubmittingRef.current = false
       setDemoSubmitting(false)
     }
   }
@@ -289,101 +288,32 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {demoInfo?.enabled && (
-            <div className="mt-6 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
-              <div className="flex items-start gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">
-                    Try BriefReady as a Judge
-                  </h2>
-                  <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                    Explore BriefReady instantly using our preconfigured demo
-                    account. No registration required.
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-3 space-y-2 rounded-xl border border-brand-200/80 bg-white/90 p-3 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                      Demo Email
-                    </span>
-                    <code className="block truncate font-mono text-xs font-medium text-slate-800">
-                      {demoInfo.email}
-                    </code>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyDemo('email', demoInfo.email)}
-                    aria-label="Copy demo email"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100"
-                  >
-                    {copiedField === 'email' ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-600" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        Copy
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                  <div className="min-w-0">
-                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                      Demo Password
-                    </span>
-                    <code className="block truncate font-mono text-xs font-medium text-slate-800">
-                      {demoInfo.password}
-                    </code>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyDemo('password', demoInfo.password)}
-                    aria-label="Copy demo password"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100"
-                  >
-                    {copiedField === 'password' ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-600" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        Copy
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
+          {demoAvailable && (
+            <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
               <button
                 type="button"
-                onClick={handleDemoLogin}
+                onClick={handleGuestLogin}
                 disabled={submitting || demoSubmitting}
-                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:border-brand-300 hover:bg-brand-50/60 hover:text-brand-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {demoSubmitting ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Signing in to Demo...
+                    <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
+                    Signing in as Guest...
                   </>
                 ) : (
                   <>
-                    Login with Demo Account
-                    <ArrowRight className="h-4 w-4" />
+                    <UserRound className="h-4 w-4 text-brand-600" />
+                    <span>Continue as Guest</span>
+                    <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-700">
+                      Demo
+                    </span>
                   </>
                 )}
               </button>
+              <p className="text-center text-xs text-slate-500">
+                Explore BriefReady without creating an account.
+              </p>
             </div>
           )}
 
