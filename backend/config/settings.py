@@ -66,6 +66,14 @@ class Settings:
         os.getenv("MAX_JSON_CONTENT_LENGTH", str(256 * 1024))
     )  # 256 KB limit for ordinary JSON endpoints
     MAX_CONTENT_LENGTH: int = 6 * 1024 * 1024  # 6 MB HTTP payload limit (supports 5 MB PDF/DOCX uploads)
+    DEMO_ACCOUNT_ENABLED: bool = (
+        os.getenv("DEMO_ACCOUNT_ENABLED", "false").strip().lower() == "true"
+    )
+    DEMO_ACCOUNT_EMAIL: str = os.getenv("DEMO_ACCOUNT_EMAIL", "").strip().lower()
+    DEMO_ACCOUNT_PASSWORD: str = os.getenv("DEMO_ACCOUNT_PASSWORD", "").strip()
+    DEMO_ACCOUNT_NAME: str = os.getenv(
+        "DEMO_ACCOUNT_NAME", "Competition Judge (Demo)"
+    ).strip()
 
 
 settings = Settings()

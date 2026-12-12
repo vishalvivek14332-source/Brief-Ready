@@ -191,6 +191,10 @@ export async function fetchCurrentUser() {
   return deduplicatedGet('/auth/me')
 }
 
+export async function fetchDemoAccount() {
+  return deduplicatedGet('/auth/demo')
+}
+
 export async function signupUser({ fullName, email, password, acceptTerms }) {
   const response = await apiClient.post('/auth/signup', {
     full_name: fullName,

@@ -183,6 +183,20 @@ def delete_analysis_record(analysis_id: str):
     if err is not None:
         return err
 
+    demo_service = current_app.extensions.get("demo_service")
+    if demo_service is not None and demo_service.is_protected_sample_id(
+        user_id, analysis_id
+    ):
+        return (
+            jsonify(
+                {
+                    "error": "Sample demo analysis protected",
+                    "message": "Pre-seeded Judge Demo Sample analyses cannot be deleted.",
+                }
+            ),
+            403,
+        )
+
     service: AnalysesService = current_app.extensions["analyses_service"]
     deleted = service.delete_for_user(user_id, analysis_id)
     if not deleted:
@@ -204,6 +218,18 @@ def delete_all_user_analyses():
     user_id, err = _require_user_id()
     if err is not None:
         return err
+
+    demo_service = current_app.extensions.get("demo_service")
+    if demo_service is not None and demo_service.is_demo_user_id(user_id):
+        return (
+            jsonify(
+                {
+                    "error": "Demo history protected",
+                    "message": "Bulk clearing history is disabled on the shared Judge Demo Account.",
+                }
+            ),
+            403,
+        )
 
     service: AnalysesService = current_app.extensions["analyses_service"]
     count = service.delete_all_for_user(user_id)

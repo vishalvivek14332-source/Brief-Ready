@@ -176,6 +176,71 @@ class AnalysesService:
             ).fetchone()
         return self._row_to_record(row)
 
+    def create_idempotent_for_user(
+        self, user_id: int, record_id: str, payload: dict[str, Any]
+    ) -> bool:
+        """Insert a record with a deterministic ID if absent; safe across concurrent processes."""
+        now = datetime.now(UTC).isoformat()
+        created_at = str(payload.get("createdAt") or now)
+        analysis_type = str(payload.get("analysisType") or "standard")
+        source_text = str(payload.get("sourceText") or "")
+        analysis = payload.get("analysis") or {}
+        edited_brief = payload.get("editedBrief")
+        if edited_brief is None and isinstance(analysis, dict):
+            edited_brief = analysis.get("project_brief")
+
+        deliverables = payload.get("deliverables")
+        if deliverables is None and isinstance(analysis, dict):
+            deliverables = [
+                {"id": f"del-{idx}", **d, "status": d.get("status", "pending")}
+                for idx, d in enumerate(analysis.get("deliverables") or [])
+            ]
+        deliverables = deliverables if isinstance(deliverables, list) else []
+        question_states = payload.get("questionStates")
+        question_states = question_states if isinstance(question_states, dict) else {}
+        conflict_states = payload.get("conflictStates")
+        conflict_states = conflict_states if isinstance(conflict_states, dict) else {}
+
+        if self.dialect == "postgresql":
+            sql = """
+                INSERT INTO analyses (
+                    id, user_id, created_at, updated_at, analysis_type,
+                    source_text, analysis_json, edited_brief_json,
+                    deliverables_json, question_states_json, conflict_states_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO NOTHING
+            """
+        else:
+            sql = """
+                INSERT OR IGNORE INTO analyses (
+                    id, user_id, created_at, updated_at, analysis_type,
+                    source_text, analysis_json, edited_brief_json,
+                    deliverables_json, question_states_json, conflict_states_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+
+        with self.db.connect() as conn:
+            cursor = conn.execute(
+                sql,
+                (
+                    record_id,
+                    user_id,
+                    created_at,
+                    now,
+                    analysis_type,
+                    source_text,
+                    json.dumps(analysis),
+                    json.dumps(edited_brief) if edited_brief is not None else None,
+                    json.dumps(deliverables),
+                    json.dumps(question_states),
+                    json.dumps(conflict_states),
+                ),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
     def update_for_user(
         self, user_id: int, analysis_id: str, updates: dict[str, Any]
     ) -> dict[str, Any] | None:

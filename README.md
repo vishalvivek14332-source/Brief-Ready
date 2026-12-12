@@ -293,6 +293,40 @@ Configure `backend/.env` from `backend/.env.example`. Never commit `backend/.env
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed CORS origins for `/api/*` |
 | `MIN_REQUEST_CHARS` | `15` | Minimum client request length |
 | `MAX_REQUEST_CHARS` | `20000` | Maximum client request length |
+| `DEMO_ACCOUNT_ENABLED` | `false` | Set `true` to enable the Judge Demo Account and Login page demo card |
+| `DEMO_ACCOUNT_EMAIL` | *(empty; required when enabled)* | Email address for the Judge Demo Account |
+| `DEMO_ACCOUNT_PASSWORD` | *(empty; required when enabled)* | Password for the Judge Demo Account (never commit real passwords) |
+| `DEMO_ACCOUNT_NAME` | `Competition Judge (Demo)` | Display name for the provisioned demo user |
+
+---
+
+## Judge Demo Account
+
+BriefReady includes an optional, environment-configured **Judge Demo Account** so competition judges can explore the application immediately without registering.
+
+### How Judges Access the Demo Account
+
+1. Open the `/login` page.
+2. Locate the **Try BriefReady as a Judge** panel below the sign-in form.
+3. Copy the displayed demo email and password or click **Login with Demo Account** to sign in immediately.
+4. Explore the pre-seeded `[Demo Sample]` analyses (including a standard portal request and a deep-analysis request containing requirement conflicts), edit briefs, toggle deliverables, or run new Standard/Deep analyses.
+
+### Provisioning & Sample Data
+
+- **Automatic idempotent provisioning:** When `DEMO_ACCOUNT_ENABLED=true` and both `DEMO_ACCOUNT_EMAIL` and `DEMO_ACCOUNT_PASSWORD` are set, `DemoService.ensure_demo_account_and_samples()` runs safely at application startup against the configured database (`DATABASE_URL` PostgreSQL in production or `AUTH_DB_PATH` SQLite locally).
+- **Manual CLI provisioning:** You can also run provisioning explicitly from `backend/`:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m app.services.demo_service
+  ```
+
+- **Non-destructive seeding:** Sample analyses are seeded only when the demo account has zero existing records. Restarts and redeploys never duplicate sample data or overwrite a judge's edits or newly created analyses.
+
+### Security Considerations
+
+- **No hardcoded credentials:** Demo credentials are read exclusively from environment variables (`DEMO_ACCOUNT_EMAIL`, `DEMO_ACCOUNT_PASSWORD`) and hashed with Werkzeug (`generate_password_hash`) in the `users` table.
+- **No account overwrites:** If an existing non-demo account already uses `DEMO_ACCOUNT_EMAIL` with a different password, provisioning skips without modifying that user's password or data.
+- **Strict isolation & protection:** The demo user uses the standard session/CSRF/rate-limited `/api/auth/login` flow, sees only its own `analyses` rows, cannot access other users' records, and cannot modify or delete the shared demo account (`403` on profile/password/account-delete mutations) so concurrent judges do not lock each other out.
 
 ---
 
@@ -313,6 +347,7 @@ Cookie-authenticated `POST`, `PUT`, `PATCH`, and `DELETE` requests (except pre-a
 |---|---|---|---|
 | `POST` | `/api/auth/signup` | Public (Rate-limited) | Body: `{ full_name, email, password, accept_terms }`. Returns `{ user, csrf_token }` (`201`, `400`, `409` duplicate email, `429`). |
 | `POST` | `/api/auth/login` | Public (Rate-limited) | Body: `{ email, password, remember_me }`. Returns `{ user, csrf_token }` (`200`, `401`, `429`). |
+| `GET` | `/api/auth/demo` | Public | Returns `{ enabled: false }` or `{ enabled: true, email, password, full_name }` when Judge Demo Account is enabled (`200`, `Cache-Control: no-store`). |
 | `GET` | `/api/auth/csrf` | Session cookie | Returns `{ csrf_token }` with `Cache-Control: no-store` (`200`). |
 | `POST` | `/api/auth/logout` | Session + CSRF | Clears session cookie and invalidates CSRF token (`200`). |
 | `GET` | `/api/auth/me` | Session | Returns `{ authenticated: true, user }` (`200`) or `401`. |

@@ -1,5 +1,7 @@
 import hmac
+import logging
 import secrets
+import sqlite3
 from datetime import timedelta
 from pathlib import Path
 
@@ -13,6 +15,14 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from app.routes import analyses_bp, analyze_bp, auth_bp, documents_bp, health_bp
 from app.services import AnalysesService, AnalysisService, GeminiClient
 from app.services.auth_service import AuthService
+from app.services.demo_service import DemoService
+
+try:
+    import psycopg
+
+    _DB_ERRORS: tuple[type[BaseException], ...] = (sqlite3.Error, psycopg.Error)
+except ImportError:  # pragma: no cover
+    _DB_ERRORS = (sqlite3.Error,)
 
 _INSECURE_SECRETS = frozenset(
     {
@@ -59,6 +69,10 @@ def create_app(
     session_cookie_samesite: str | None = None,
     frontend_dist_dir: str | Path | None = None,
     max_json_content_length: int | None = None,
+    demo_account_enabled: bool | None = None,
+    demo_account_email: str | None = None,
+    demo_account_password: str | None = None,
+    demo_account_name: str | None = None,
 ) -> Flask:
     """Create and configure the Flask application."""
     effective_env = (
@@ -124,6 +138,21 @@ def create_app(
     app.extensions["analyses_service"] = AnalysesService(
         db_path=db_path, database_url=effective_db_url
     )
+    demo_service = DemoService(
+        auth_service=app.extensions["auth_service"],
+        analyses_service=app.extensions["analyses_service"],
+        enabled=demo_account_enabled,
+        email=demo_account_email,
+        password=demo_account_password,
+        full_name=demo_account_name,
+    )
+    try:
+        demo_service.ensure_demo_account_and_samples()
+    except (OSError, RuntimeError, ValueError, TypeError, *_DB_ERRORS):
+        logging.getLogger(__name__).exception(
+            "Judge demo account provisioning failed during startup; continuing app boot."
+        )
+    app.extensions["demo_service"] = demo_service
 
     app.register_blueprint(health_bp)
     app.register_blueprint(auth_bp)

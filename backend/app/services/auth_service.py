@@ -102,6 +102,16 @@ class AuthService:
             ).fetchone()
         return self._to_public_user(row) if row is not None else None
 
+    def get_user_by_email(self, email: str) -> dict | None:
+        """Return safe public user data for a given email address, if registered."""
+        normalized_email = email.strip().lower()
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT id, full_name, email, created_at FROM users WHERE email = ?",
+                (normalized_email,),
+            ).fetchone()
+        return self._to_public_user(row) if row is not None else None
+
     def update_profile(self, user_id: int, full_name: str, email: str) -> dict:
         """Update user's full name and email address."""
         normalized_email = email.strip().lower()

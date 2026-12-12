@@ -35,3 +35,9 @@ services:
         value: "true"
       - key: AUTH_REQUIRED
         value: "true"
+      - key: DEMO_ACCOUNT_ENABLED
+        value: "false"
+      - key: DEMO_ACCOUNT_EMAIL
+        sync: false
+      - key: DEMO_ACCOUNT_PASSWORD
+        sync: false

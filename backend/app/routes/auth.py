@@ -136,6 +136,20 @@ def get_csrf_token():
     return resp, 200
 
 
+@auth_bp.get("/api/auth/demo")
+def get_demo_account():
+    """Return public Judge Demo Account credentials when explicitly configured."""
+    demo_service = current_app.extensions.get("demo_service")
+    payload = (
+        demo_service.get_public_demo_config()
+        if demo_service is not None
+        else {"enabled": False}
+    )
+    resp = jsonify(payload)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 200
+
+
 @auth_bp.post("/api/auth/logout")
 def logout():
     """Clear the current user session."""
@@ -167,6 +181,18 @@ def update_profile():
         return (
             jsonify({"error": "Authentication required", "message": "Please sign in."}),
             401,
+        )
+
+    demo_service = current_app.extensions.get("demo_service")
+    if demo_service is not None and demo_service.is_demo_user_id(int(user_id)):
+        return (
+            jsonify(
+                {
+                    "error": "Demo account protected",
+                    "message": "The shared Judge Demo Account profile cannot be modified.",
+                }
+            ),
+            403,
         )
 
     payload = request.get_json(silent=True)
@@ -221,6 +247,18 @@ def change_password():
             401,
         )
 
+    demo_service = current_app.extensions.get("demo_service")
+    if demo_service is not None and demo_service.is_demo_user_id(int(user_id)):
+        return (
+            jsonify(
+                {
+                    "error": "Demo account protected",
+                    "message": "The shared Judge Demo Account profile cannot be modified.",
+                }
+            ),
+            403,
+        )
+
     payload = request.get_json(silent=True)
     if payload is None or not isinstance(payload, dict):
         return (
@@ -268,6 +306,18 @@ def delete_account():
         return (
             jsonify({"error": "Authentication required", "message": "Please sign in."}),
             401,
+        )
+
+    demo_service = current_app.extensions.get("demo_service")
+    if demo_service is not None and demo_service.is_demo_user_id(int(user_id)):
+        return (
+            jsonify(
+                {
+                    "error": "Demo account protected",
+                    "message": "The shared Judge Demo Account profile cannot be modified.",
+                }
+            ),
+            403,
         )
 
     payload = request.get_json(silent=True)
