@@ -1,11 +1,10 @@
 import json
 import re
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import ValidationError
 
 from app.schemas import AnalysisResult, ProjectBriefSections
-
 
 _STOPWORDS = frozenset(
     {
@@ -111,7 +110,7 @@ def evidence_exists_in_source(evidence: str, source_text: str) -> bool:
     return _normalize_text(cleaned_evidence) in _normalize_text(source_text)
 
 
-def detect_incomplete_json(raw_text: str) -> Optional[str]:
+def detect_incomplete_json(raw_text: str) -> str | None:
     """Detect truncated or structurally incomplete JSON before calling json.loads."""
     if not raw_text or not raw_text.strip():
         return "AI returned an empty response."
@@ -171,7 +170,7 @@ def detect_incomplete_json(raw_text: str) -> Optional[str]:
     return None
 
 
-def parse_json_response(raw_text: str) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+def parse_json_response(raw_text: str) -> tuple[dict[str, Any] | None, str | None]:
     """Parse AI response text into a JSON dict, stripping optional markdown fences."""
     incomplete_error = detect_incomplete_json(raw_text)
     if incomplete_error:
@@ -210,9 +209,12 @@ def _deliverable_matches_confirmed(source_req: str, confirmed_refs: list[str]) -
             continue
         if norm_source == norm_req:
             return True
-        if len(norm_source) >= 8 and len(norm_req) >= 8:
-            if norm_source in norm_req or norm_req in norm_source:
-                return True
+        if (
+            len(norm_source) >= 8
+            and len(norm_req) >= 8
+            and (norm_source in norm_req or norm_req in norm_source)
+        ):
+            return True
 
     # 2. Safe paraphrase match via content-token coverage against confirmed requirements
     source_tokens = _content_tokens(norm_source)
@@ -330,11 +332,9 @@ def _text_overlaps_contradiction(candidate_text: str, contra_ref: str) -> bool:
         return False
 
     overlap = len(cand_tokens & ref_tokens)
-    if overlap >= 2 and (
+    return overlap >= 2 and (
         (overlap / len(cand_tokens)) >= 0.6 or (overlap / len(ref_tokens)) >= 0.6
-    ):
-        return True
-    return False
+    )
 
 
 def _deliverable_combines_contradiction_sides(
@@ -391,8 +391,7 @@ def _collect_contradiction_refs(
                     )
 
     for contra in result.contradictions:
-        for ev in contra.evidence:
-            refs.append(ev)
+        refs.extend(contra.evidence)
         for ref in contra.conflicting_requirements:
             refs.append(ref.evidence)
             refs.append(ref.requirement)
@@ -452,7 +451,7 @@ def _find_contradiction_conflicts(result: AnalysisResult) -> list[str]:
 
 def validate_analysis_payload(
     raw_data: dict[str, Any], source_text: str
-) -> tuple[Optional[AnalysisResult], list[str]]:
+) -> tuple[AnalysisResult | None, list[str]]:
     """Validate AI output against Pydantic schema and deterministic evidence rules."""
     try:
         result = AnalysisResult.model_validate(raw_data)
@@ -556,5 +555,129 @@ def validate_analysis_payload(
     if contradiction_errors:
         return None, contradiction_errors
 
+    _deduplicate_and_normalize_classifications(result)
+    consistency_errors = validate_consistency_invariants(result)
+    if consistency_errors:
+        return None, consistency_errors
+
     result.project_brief = build_project_brief(result)
     return result, []
+
+
+def _merge_evidence_items(existing: Any, duplicate: Any) -> None:
+    """Merge distinct verbatim evidence entries from a duplicate requirement into existing."""
+    existing_items = list(
+        existing.evidence_items
+        or ([existing.evidence] if existing.evidence else [])
+    )
+    for ev in (
+        duplicate.evidence_items
+        or ([duplicate.evidence] if duplicate.evidence else [])
+    ):
+        if ev not in existing_items:
+            existing_items.append(ev)
+    existing.evidence_items = existing_items
+    if len(existing_items) > 1:
+        existing.evidence = " | ".join(existing_items)
+
+
+def _deduplicate_and_normalize_classifications(result: AnalysisResult) -> None:
+    """Merge genuine duplicates and enforce disjoint Confirmed/Unclear/Missing sets."""
+    # 1. Deduplicate unclear requirements by normalized requirement text, merging evidence
+    unclear_by_key: dict[str, Any] = {}
+    for u in result.unclear_requirements:
+        key = _normalize_text(u.requirement).strip(".,;:!?")
+        if key not in unclear_by_key:
+            unclear_by_key[key] = u
+        else:
+            _merge_evidence_items(unclear_by_key[key], u)
+    result.unclear_requirements = list(unclear_by_key.values())
+
+    # 2. Deduplicate confirmed requirements and exclude any overlapping unclear item
+    confirmed_by_key: dict[str, Any] = {}
+    for c in result.confirmed_requirements:
+        key = _normalize_text(c.requirement).strip(".,;:!?")
+        if key in unclear_by_key:
+            # Never promote an unclear requirement into confirmed
+            continue
+        if key not in confirmed_by_key:
+            confirmed_by_key[key] = c
+        else:
+            _merge_evidence_items(confirmed_by_key[key], c)
+    result.confirmed_requirements = list(confirmed_by_key.values())
+
+    # 3. Deduplicate missing requirements and remove only exact/colon-field confirmed matches
+    confirmed_texts = list(confirmed_by_key.keys())
+    missing_by_key: dict[str, Any] = {}
+    for m in result.missing_requirements:
+        m_key = _normalize_text(m.field).strip(".,;:!?")
+        if not m_key:
+            continue
+        already_confirmed = any(
+            ck == m_key or ck.startswith(f"{m_key}:")
+            for ck in confirmed_texts
+        )
+        if already_confirmed:
+            continue
+        if m_key not in missing_by_key:
+            missing_by_key[m_key] = m
+    result.missing_requirements = list(missing_by_key.values())
+
+    # 4. Deduplicate vague terms and deliverables
+    seen_vague: set[tuple[str, str]] = set()
+    deduped_vague = []
+    for vt in result.vague_terms:
+        vk = (_normalize_text(vt.term), _normalize_text(vt.evidence))
+        if vk not in seen_vague:
+            seen_vague.add(vk)
+            deduped_vague.append(vt)
+    result.vague_terms = deduped_vague
+
+    seen_deliv: set[str] = set()
+    deduped_deliv = []
+    for d in result.deliverables:
+        dk = _normalize_text(d.item).strip(".,;:!?")
+        if dk not in seen_deliv:
+            seen_deliv.add(dk)
+            deduped_deliv.append(d)
+    result.deliverables = deduped_deliv
+
+
+def validate_consistency_invariants(result: AnalysisResult) -> list[str]:
+    """Verify classification disjointness, uniqueness, and total count invariants."""
+    errors: list[str] = []
+    conf_keys = [
+        _normalize_text(c.requirement).strip(".,;:!?")
+        for c in result.confirmed_requirements
+    ]
+    unclear_keys = [
+        _normalize_text(u.requirement).strip(".,;:!?")
+        for u in result.unclear_requirements
+    ]
+    missing_keys = [
+        _normalize_text(m.field).strip(".,;:!?")
+        for m in result.missing_requirements
+    ]
+
+    if len(conf_keys) != len(set(conf_keys)):
+        errors.append("Confirmed requirements contain unresolved duplicates.")
+    if len(unclear_keys) != len(set(unclear_keys)):
+        errors.append("Unclear requirements contain unresolved duplicates.")
+    if len(missing_keys) != len(set(missing_keys)):
+        errors.append("Missing requirements contain unresolved duplicates.")
+
+    overlap = set(conf_keys) & set(unclear_keys)
+    if overlap:
+        errors.append(
+            "Requirements cannot appear in both Confirmed and Unclear classifications."
+        )
+
+    total = (
+        len(result.confirmed_requirements)
+        + len(result.unclear_requirements)
+        + len(result.missing_requirements)
+    )
+    if total != len(conf_keys) + len(unclear_keys) + len(missing_keys):
+        errors.append("Classification total invariant failed.")
+
+    return errors

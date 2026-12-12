@@ -1,9 +1,9 @@
 import json
 
 import pytest
-
 from app import create_app
 from app.prompts import get_analysis_mode_config
+
 from tests.test_validator import CLEAR_CLIENT_REQUEST, _valid_payload
 
 

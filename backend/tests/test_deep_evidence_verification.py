@@ -1,10 +1,9 @@
 import json
-import pytest
 
-from app.prompts import build_analysis_user_prompt, SYSTEM_PROMPT
+import pytest
+from app.prompts import SYSTEM_PROMPT, build_analysis_user_prompt
 from app.services import AnalysisService, AnalysisValidationError
 from app.validators import validate_analysis_payload
-
 
 DETAILED_PROJECT_REQUEST = (
     "We need a client portal web application.\n"

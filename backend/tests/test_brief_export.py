@@ -1,8 +1,9 @@
 import io
+
+from app import create_app
 from docx import Document
 from pypdf import PdfReader
 
-from app import create_app
 from tests.test_conflict_detection_round3 import CONFLICT_SOURCE, _conflict_payload
 
 

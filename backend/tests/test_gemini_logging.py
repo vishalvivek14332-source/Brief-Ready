@@ -2,9 +2,8 @@ import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
-from google.genai import errors as genai_errors
-
 from app.services.gemini_client import GeminiAPIError, GeminiClient
+from google.genai import errors as genai_errors
 
 
 def _make_api_error(code: int, status: str, message: str = "upstream error"):
@@ -46,10 +45,12 @@ def test_gemini_client_logs_429_and_503_safely_across_retries(
         with pytest.raises(GeminiAPIError) as exc_info:
             client.generate_json("system prompt", client_doc)
 
-    assert (
-        str(exc_info.value)
-        == "The Gemini AI service is temporarily busy due to high demand. Please wait a few seconds and try again."
+    expected_msg = (
+        "Gemini AI rate limit or quota was exceeded. Please wait a few seconds and try again."
+        if status_code == 429
+        else "The Gemini AI service is temporarily busy due to high demand. Please wait a few seconds and try again."
     )
+    assert str(exc_info.value) == expected_msg
     assert mock_sleep.call_count == 2
 
     records = [r for r in caplog.records if r.name == "app.services.gemini_client"]

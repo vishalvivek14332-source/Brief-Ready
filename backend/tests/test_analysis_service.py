@@ -1,7 +1,8 @@
 import json
-import pytest
 
+import pytest
 from app.services import AnalysisService, AnalysisValidationError, GeminiAPIError
+
 from tests.test_validator import CLEAR_CLIENT_REQUEST, _valid_payload
 
 

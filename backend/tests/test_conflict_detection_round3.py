@@ -1,9 +1,9 @@
 import json
+
 import pytest
 from app import create_app
 from app.services import AnalysisService
 from app.validators import validate_analysis_payload
-
 
 CONFLICT_SOURCE = (
     "We need a mobile application for iOS and Android, and the application must work "

@@ -1,5 +1,7 @@
 import os
 from pathlib import Path
+from typing import ClassVar
+
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -51,7 +53,7 @@ class Settings:
         "AUTH_DB_PATH", str(BASE_DIR / "data" / "briefready.db")
     ).strip()
     PORT: int = int(os.getenv("PORT", "5001"))
-    CORS_ORIGINS: list[str] = [
+    CORS_ORIGINS: ClassVar[list[str]] = [
         origin.strip()
         for origin in os.getenv(
             "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"

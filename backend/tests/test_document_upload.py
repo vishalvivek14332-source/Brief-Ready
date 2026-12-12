@@ -1,10 +1,9 @@
 import io
-import pytest
+
+from app import create_app
 from docx import Document
 from pypdf import PdfWriter
 from reportlab.pdfgen import canvas
-
-from app import create_app
 
 
 def _make_pdf_bytes(text: str, encrypt_password: str | None = None) -> bytes:

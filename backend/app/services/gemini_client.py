@@ -1,12 +1,14 @@
 import logging
+import random
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
+from config.settings import settings
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
-
-from config.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -129,13 +131,50 @@ class GeminiClient:
                 return True
         return False
 
+    @staticmethod
+    def _extract_retry_after_seconds(exc: Exception) -> float | None:
+        """Parse Retry-After header (seconds or HTTP-date) if exposed on the exception."""
+        response = getattr(exc, "response", None)
+        headers = getattr(response, "headers", None)
+        if not headers:
+            return None
+        raw = headers.get("retry-after") or headers.get("Retry-After")
+        if not raw:
+            return None
+        raw_str = str(raw).strip()
+        try:
+            val = float(raw_str)
+            return max(0.0, val)
+        except ValueError:
+            pass
+        try:
+            dt = parsedate_to_datetime(raw_str)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            delta = (dt - datetime.now(UTC)).total_seconds()
+            return max(0.0, delta)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def _compute_backoff_seconds(
+        self, attempt: int, exc: Exception, max_backoff: float = 8.0
+    ) -> float:
+        """Compute bounded exponential backoff with jitter, respecting Retry-After when present."""
+        retry_after = self._extract_retry_after_seconds(exc)
+        if retry_after is not None:
+            return min(retry_after, max_backoff)
+        exp_delay = self.retry_backoff_seconds * (2 ** (attempt - 1))
+        jitter = random.uniform(0.0, 0.5 * exp_delay)
+        return min(exp_delay + jitter, max_backoff)
+
     def generate_json(
         self,
         system_prompt: str,
         user_prompt: str,
         deadline_monotonic: float | None = None,
         max_output_tokens: int | None = None,
-        temperature: float = 0.1,
+        temperature: float = 0.0,
+        seed: int | None = 42,
         response_schema=None,
     ) -> str:
         """Send a prompt to Gemini and return the raw JSON text response."""
@@ -169,6 +208,8 @@ class GeminiClient:
                     "response_mime_type": "application/json",
                     "temperature": temperature,
                 }
+                if seed is not None:
+                    gen_config_kwargs["seed"] = seed
                 if max_output_tokens is not None:
                     gen_config_kwargs["max_output_tokens"] = max_output_tokens
                 if prepared_schema is not None:
@@ -180,22 +221,62 @@ class GeminiClient:
                         contents=user_prompt,
                         config=types.GenerateContentConfig(**gen_config_kwargs),
                     )
-                except (genai_errors.APIError, ValueError) as schema_exc:
-                    is_api_400 = isinstance(schema_exc, genai_errors.APIError) and getattr(
-                        schema_exc, "code", None
+                except (genai_errors.APIError, ValueError) as param_exc:
+                    is_api_400 = isinstance(param_exc, genai_errors.APIError) and getattr(
+                        param_exc, "code", None
                     ) == 400
-                    if prepared_schema is not None and (
-                        isinstance(schema_exc, ValueError) or is_api_400
-                    ):
+                    is_param_rejection = isinstance(param_exc, ValueError) or is_api_400
+                    if not is_param_rejection:
+                        raise
+
+                    if "seed" in gen_config_kwargs:
+                        logger.warning(
+                            "Gemini seed fallback triggered (retaining response_schema): model=%s attempt=%d/%d status_code=%s exception_type=%s",
+                            self.model,
+                            attempt,
+                            self.max_attempts,
+                            getattr(param_exc, "code", None),
+                            type(param_exc).__name__,
+                        )
+                        gen_config_kwargs.pop("seed", None)
+                        try:
+                            response = client.models.generate_content(
+                                model=self.model,
+                                contents=user_prompt,
+                                config=types.GenerateContentConfig(**gen_config_kwargs),
+                            )
+                        except (genai_errors.APIError, ValueError) as schema_exc:
+                            schema_is_400 = isinstance(
+                                schema_exc, genai_errors.APIError
+                            ) and getattr(schema_exc, "code", None) == 400
+                            if "response_schema" in gen_config_kwargs and (
+                                isinstance(schema_exc, ValueError) or schema_is_400
+                            ):
+                                logger.warning(
+                                    "Gemini schema fallback triggered: model=%s attempt=%d/%d status_code=%s exception_type=%s",
+                                    self.model,
+                                    attempt,
+                                    self.max_attempts,
+                                    getattr(schema_exc, "code", None),
+                                    type(schema_exc).__name__,
+                                )
+                                gen_config_kwargs.pop("response_schema", None)
+                                response = client.models.generate_content(
+                                    model=self.model,
+                                    contents=user_prompt,
+                                    config=types.GenerateContentConfig(**gen_config_kwargs),
+                                )
+                            else:
+                                raise
+                    elif "response_schema" in gen_config_kwargs:
                         logger.warning(
                             "Gemini schema fallback triggered: model=%s attempt=%d/%d status_code=%s exception_type=%s",
                             self.model,
                             attempt,
                             self.max_attempts,
-                            getattr(schema_exc, "code", None),
-                            type(schema_exc).__name__,
+                            getattr(param_exc, "code", None),
+                            type(param_exc).__name__,
                         )
-                        # Fallback if the configured model/SDK rejects a schema feature
                         gen_config_kwargs.pop("response_schema", None)
                         response = client.models.generate_content(
                             model=self.model,
@@ -218,13 +299,24 @@ class GeminiClient:
                 raise
             except GeminiAPIError:
                 raise
-            except Exception as exc:
+            except (
+                genai_errors.APIError,
+                httpx.HTTPError,
+                TimeoutError,
+                ConnectionError,
+                OSError,
+                ValueError,
+                TypeError,
+                RuntimeError,
+            ) as exc:
                 last_exc = exc
                 status_code = getattr(exc, "code", None)
                 api_status = getattr(exc, "status", None)
                 exc_type = type(exc).__name__
                 is_retryable = attempt < self.max_attempts and self._is_transient_error(exc)
-                sleep_seconds = self.retry_backoff_seconds * attempt
+                sleep_seconds = (
+                    self._compute_backoff_seconds(attempt, exc) if is_retryable else 0.0
+                )
                 deadline_exhausted = False
                 if is_retryable and deadline_monotonic is not None:
                     remaining_after_error = deadline_monotonic - time.monotonic()
@@ -259,7 +351,11 @@ class GeminiClient:
                     raise GeminiTimeoutError(
                         "The Gemini AI service timed out while analyzing the request. Please try again."
                     ) from last_exc
-                if isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) in (429, 503):
+                if isinstance(exc, genai_errors.APIError) and status_code == 429:
+                    raise GeminiAPIError(
+                        "Gemini AI rate limit or quota was exceeded. Please wait a few seconds and try again."
+                    ) from last_exc
+                if isinstance(exc, genai_errors.APIError) and status_code == 503:
                     raise GeminiAPIError(
                         "The Gemini AI service is temporarily busy due to high demand. Please wait a few seconds and try again."
                     ) from last_exc

@@ -1,6 +1,6 @@
-from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field, field_validator, model_validator
+from typing import Any, Literal
 
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 AnalysisType = Literal["quick", "standard", "deep"]
 
@@ -96,7 +96,7 @@ class UnclearRequirement(BaseModel):
     conflicting_requirements: list[ConflictingRequirementRef] = Field(
         default_factory=list
     )
-    severity: Optional[Literal["high", "medium", "low"]] = None
+    severity: Literal["high", "medium", "low"] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -211,7 +211,7 @@ class AnalysisResult(BaseModel):
     vague_terms: list[VagueTerm] = Field(default_factory=list)
     deliverables: list[DeliverableItem] = Field(default_factory=list)
     clarification_questions: list[ClarificationQuestion] = Field(default_factory=list)
-    project_brief: Optional[ProjectBriefSections] = None
+    project_brief: ProjectBriefSections | None = None
     validation_warnings: list[str] = Field(default_factory=list)
     contradictions: list[ContradictionItem] = Field(default_factory=list)
     analysis_type: AnalysisType = Field(default="standard")

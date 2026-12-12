@@ -3,6 +3,7 @@ import secrets
 from datetime import timedelta
 from pathlib import Path
 
+from config.settings import settings
 from flask import Flask, jsonify, request, send_from_directory, session
 from flask_cors import CORS
 from flask_limiter import Limiter
@@ -12,8 +13,6 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from app.routes import analyses_bp, analyze_bp, auth_bp, documents_bp, health_bp
 from app.services import AnalysesService, AnalysisService, GeminiClient
 from app.services.auth_service import AuthService
-from config.settings import settings
-
 
 _INSECURE_SECRETS = frozenset(
     {

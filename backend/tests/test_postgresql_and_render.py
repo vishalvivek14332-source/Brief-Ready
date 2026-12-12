@@ -1,12 +1,11 @@
 from unittest.mock import MagicMock
 
 import pytest
-
 from app import create_app
 from app.services import db as db_mod
 from app.services.analyses_service import AnalysesService
 from app.services.auth_service import AuthService
-from app.services.db import DatabaseBackend, normalize_database_url
+from app.services.db import normalize_database_url
 
 
 def test_normalize_postgres_scheme():

@@ -1,6 +1,6 @@
 import io
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
@@ -60,9 +60,12 @@ def _extract_domain_items(
         req = str(item.get("requirement") or "").strip()
         ev = str(item.get("evidence") or "").strip()
         combined = f"{req} {ev}".lower()
-        if (cat in categories) or any(kw in combined for kw in keywords):
-            if req and req not in matches:
-                matches.append(f"{req} (Evidence: \"{ev}\")" if ev else req)
+        if (
+            ((cat in categories) or any(kw in combined for kw in keywords))
+            and req
+            and req not in matches
+        ):
+            matches.append(f"{req} (Evidence: \"{ev}\")" if ev else req)
     if not matches:
         for m in missing:
             field = str(m.get("field") or "").lower()
@@ -88,7 +91,7 @@ def _build_brief_context(
     conflict_states = record.get("conflictStates") or {}
 
     project_title = _safe_str(analysis.get("project_title"), "Untitled Project Brief")
-    generated_date = datetime.now(timezone.utc).strftime("%B %d, %Y")
+    generated_date = datetime.now(UTC).strftime("%B %d, %Y")
     clean_client = _safe_str(client_name, "")
 
     overview = _safe_str(

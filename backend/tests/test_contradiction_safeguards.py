@@ -167,7 +167,7 @@ def test_04_postgres_vs_no_database_prohibition_rejects_confirmed():
             )
         ],
     )
-    result, errors = validate_analysis_payload(payload, src)
+    result, _errors = validate_analysis_payload(payload, src)
     assert result is None
 
 
@@ -197,7 +197,7 @@ def test_05_thousands_concurrent_vs_single_user_hosting_rejects_confirmed():
             )
         ],
     )
-    result, errors = validate_analysis_payload(payload, src)
+    result, _errors = validate_analysis_payload(payload, src)
     assert result is None
 
 
@@ -227,7 +227,7 @@ def test_06_incompatible_authentication_requirements_rejects_confirmed():
             )
         ],
     )
-    result, errors = validate_analysis_payload(payload, src)
+    result, _errors = validate_analysis_payload(payload, src)
     assert result is None
 
 
@@ -257,7 +257,7 @@ def test_07_conflicting_payment_requirements_rejects_confirmed():
             )
         ],
     )
-    result, errors = validate_analysis_payload(payload, src)
+    result, _errors = validate_analysis_payload(payload, src)
     assert result is None
 
 
@@ -292,7 +292,7 @@ def test_08_contradiction_across_separate_sentences_with_different_wording():
             )
         ],
     )
-    result, errors = validate_analysis_payload(payload, src)
+    result, _errors = validate_analysis_payload(payload, src)
     assert result is None
 
 

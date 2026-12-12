@@ -4,11 +4,10 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from config.settings import settings
 from docx import Document
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
-
-from config.settings import settings
 
 MAX_DOCUMENT_BYTES = 5 * 1024 * 1024  # 5 MB upload cap
 ALLOWED_EXTENSIONS = {".pdf", ".docx"}

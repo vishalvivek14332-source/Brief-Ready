@@ -4,9 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-
 from app.services.analysis_service import AnalysisService
-from app.services.gemini_client import GeminiAPIError, GeminiClient, GeminiTimeoutError
+from app.services.gemini_client import GeminiClient, GeminiTimeoutError
 
 
 def test_gemini_client_passes_configured_http_timeout():

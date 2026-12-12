@@ -70,7 +70,9 @@ def analyze_request():
 
     try:
         result = service.analyze_request(
-            parsed_req.request_text, analysis_type=parsed_req.analysis_type
+            parsed_req.request_text,
+            analysis_type=parsed_req.analysis_type,
+            user_id=session.get("user_id"),
         )
         return jsonify(result.model_dump()), 200
     except GeminiConfigurationError as exc:
@@ -114,7 +116,7 @@ def analyze_request():
             ),
             422,
         )
-    except Exception:
+    except (ValueError, TypeError, KeyError, AttributeError, RuntimeError, OSError):
         return (
             jsonify(
                 {

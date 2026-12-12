@@ -1,7 +1,7 @@
 import json
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from app.services.db import DatabaseBackend
 
@@ -61,8 +61,16 @@ class AnalysesService:
             conn.commit()
 
     @staticmethod
+    def _get_row_field(row: Any, key: str, default: Any = None) -> Any:
+        """Safely read an optional column from sqlite3.Row or dict_row."""
+        try:
+            return row[key]
+        except (KeyError, IndexError):
+            return default
+
+    @staticmethod
     def _row_to_record(row: Any) -> dict[str, Any]:
-        raw_conflicts = row["conflict_states_json"] if "conflict_states_json" in row.keys() else "{}"
+        raw_conflicts = AnalysesService._get_row_field(row, "conflict_states_json", "{}")
         return {
             "id": row["id"],
             "createdAt": row["created_at"],
@@ -104,7 +112,7 @@ class AnalysesService:
             ).fetchall()
         return [self._row_to_record(r) for r in rows], total
 
-    def get_for_user(self, user_id: int, analysis_id: str) -> Optional[dict[str, Any]]:
+    def get_for_user(self, user_id: int, analysis_id: str) -> dict[str, Any] | None:
         """Return a single analysis only if it belongs to user_id."""
         with self.db.connect() as conn:
             row = conn.execute(
@@ -115,7 +123,7 @@ class AnalysesService:
 
     def create_for_user(self, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         """Create and persist a new analysis record owned by user_id."""
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         record_id = str(uuid.uuid4())
         created_at = str(payload.get("createdAt") or now)
         analysis_type = str(payload.get("analysisType") or "standard")
@@ -170,7 +178,7 @@ class AnalysesService:
 
     def update_for_user(
         self, user_id: int, analysis_id: str, updates: dict[str, Any]
-    ) -> Optional[dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """Update mutable fields of an analysis only if owned by user_id."""
         with self.db.connect() as conn:
             existing = conn.execute(
@@ -180,7 +188,7 @@ class AnalysesService:
             if existing is None:
                 return None
 
-            now = datetime.now(timezone.utc).isoformat()
+            now = datetime.now(UTC).isoformat()
             edited_brief_json = (
                 json.dumps(updates["editedBrief"])
                 if "editedBrief" in updates and updates["editedBrief"] is not None
@@ -200,10 +208,8 @@ class AnalysesService:
                 if "questionStates" in updates and isinstance(updates["questionStates"], dict)
                 else existing["question_states_json"]
             )
-            existing_conflicts = (
-                existing["conflict_states_json"]
-                if "conflict_states_json" in existing.keys()
-                else "{}"
+            existing_conflicts = self._get_row_field(
+                existing, "conflict_states_json", "{}"
             )
             conflict_states_json = (
                 json.dumps(updates["conflictStates"])

@@ -80,6 +80,7 @@ export default function NewAnalysisPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const fileInputRef = useRef(null)
+  const isSubmittingRef = useRef(false)
   const { setNewAnalysis, uiSettings } = useAnalysis()
 
   const [inputMode, setInputMode] = useState('paste')
@@ -118,8 +119,10 @@ export default function NewAnalysisPage() {
     return ''
   }
 
-  const handleAnalyze = async (e) => {
-    e.preventDefault()
+  const runAnalysis = async () => {
+    if (isSubmittingRef.current || isLoading || isExtracting) {
+      return
+    }
     setApiError(null)
 
     const err = validateInput()
@@ -128,6 +131,7 @@ export default function NewAnalysisPage() {
       return
     }
 
+    isSubmittingRef.current = true
     setValidationError('')
     setIsLoading(true)
 
@@ -138,8 +142,14 @@ export default function NewAnalysisPage() {
     } catch (error) {
       setApiError(formatApiError(error))
     } finally {
+      isSubmittingRef.current = false
       setIsLoading(false)
     }
+  }
+
+  const handleAnalyze = async (e) => {
+    e.preventDefault()
+    await runAnalysis()
   }
 
   const handleClear = () => {
@@ -402,6 +412,8 @@ export default function NewAnalysisPage() {
           title={apiError.title}
           message={apiError.message}
           details={apiError.details}
+          onRetry={runAnalysis}
+          retryDisabled={isLoading || isExtracting}
         />
       )}
 
@@ -650,8 +662,8 @@ export default function NewAnalysisPage() {
 
           <button
             type="submit"
-            disabled={isLoading}
-            className="btn-primary w-full py-3.5 text-base shadow-md shadow-purple-700/20"
+            disabled={isLoading || isExtracting}
+            className="btn-primary w-full py-3.5 text-base shadow-md shadow-purple-700/20 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isLoading ? (
               <>

@@ -2,9 +2,8 @@ import io
 import json
 from pathlib import Path
 
-from reportlab.pdfgen import canvas
-
 from app import create_app
+from reportlab.pdfgen import canvas
 
 
 def _make_pdf_bytes(text: str) -> bytes:

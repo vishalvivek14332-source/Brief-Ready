@@ -1,7 +1,15 @@
+import hashlib
 import inspect
+import re
+import threading
 import time
+from collections import OrderedDict
+
+from config.settings import settings
 
 from app.prompts import (
+    PROMPT_VERSION,
+    SCHEMA_VERSION,
     SYSTEM_PROMPT,
     build_analysis_user_prompt,
     build_correction_prompt,
@@ -14,7 +22,6 @@ from app.services.gemini_client import (
     GeminiTruncatedResponseError,
 )
 from app.validators import parse_json_response, validate_analysis_payload
-from config.settings import settings
 
 
 class AnalysisValidationError(Exception):
@@ -25,6 +32,15 @@ class AnalysisValidationError(Exception):
         self.errors = errors or []
 
 
+class _InFlightCall:
+    """Coordination slot for single-flight deduplication of identical concurrent misses."""
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.result: AnalysisResult | None = None
+        self.error: Exception | None = None
+
+
 class AnalysisService:
     """Coordinates Gemini requirement analysis and deterministic validation."""
 
@@ -32,6 +48,7 @@ class AnalysisService:
         self,
         gemini_client: GeminiClient | None = None,
         deadline_seconds: float | None = None,
+        cache_max_entries: int = 128,
     ) -> None:
         self.gemini_client = gemini_client or GeminiClient()
         self.deadline_seconds = (
@@ -39,13 +56,42 @@ class AnalysisService:
             if deadline_seconds is not None
             else settings.ANALYSIS_DEADLINE_SECONDS
         )
+        self._cache_max_entries = max(0, cache_max_entries)
+        self._cache_lock = threading.Lock()
+        self._result_cache: OrderedDict[tuple, AnalysisResult] = OrderedDict()
+        self._inflight: dict[tuple, _InFlightCall] = {}
+
+    def _build_cache_key(
+        self,
+        user_id: int | str,
+        request_text: str,
+        analysis_type: str,
+        mode_cfg: dict | None = None,
+    ) -> tuple:
+        cfg = mode_cfg or get_analysis_mode_config(analysis_type)
+        # Preserve original casing so case-sensitive verbatim evidence remains exact
+        normalized_input = re.sub(r"\s+", " ", request_text).strip()
+        input_hash = hashlib.sha256(normalized_input.encode("utf-8")).hexdigest()
+        model_name = getattr(self.gemini_client, "model", settings.GEMINI_MODEL)
+        return (
+            str(user_id),
+            input_hash,
+            analysis_type,
+            model_name,
+            PROMPT_VERSION,
+            SCHEMA_VERSION,
+            cfg.get("max_output_tokens"),
+            cfg.get("temperature"),
+            cfg.get("seed"),
+        )
 
     def _call_gemini(
         self,
         prompt: str,
         deadline_monotonic: float,
         max_output_tokens: int | None = None,
-        temperature: float = 0.1,
+        temperature: float = 0.0,
+        seed: int | None = 42,
         response_schema=None,
     ) -> str:
         sig = inspect.signature(self.gemini_client.generate_json)
@@ -61,15 +107,80 @@ class AnalysisService:
             kwargs["max_output_tokens"] = max_output_tokens
         if "temperature" in params:
             kwargs["temperature"] = temperature
+        if "seed" in params and seed is not None:
+            kwargs["seed"] = seed
         if "response_schema" in params and response_schema is not None:
             kwargs["response_schema"] = response_schema
         return self.gemini_client.generate_json(SYSTEM_PROMPT, prompt, **kwargs)
 
     def analyze_request(
-        self, request_text: str, analysis_type: str = "standard"
+        self,
+        request_text: str,
+        analysis_type: str = "standard",
+        user_id: int | str | None = None,
     ) -> AnalysisResult:
         """Analyze a client request using the selected depth mode and return a validated AnalysisResult."""
         mode_cfg = get_analysis_mode_config(analysis_type)
+        cache_key = (
+            self._build_cache_key(user_id, request_text, analysis_type, mode_cfg)
+            if user_id is not None and self._cache_max_entries > 0
+            else None
+        )
+        inflight_slot: _InFlightCall | None = None
+        is_leader = True
+
+        if cache_key is not None:
+            with self._cache_lock:
+                cached = self._result_cache.get(cache_key)
+                if cached is not None:
+                    self._result_cache.move_to_end(cache_key)
+                    return cached.model_copy(deep=True)
+                existing_inflight = self._inflight.get(cache_key)
+                if existing_inflight is not None:
+                    inflight_slot = existing_inflight
+                    is_leader = False
+                else:
+                    inflight_slot = _InFlightCall()
+                    self._inflight[cache_key] = inflight_slot
+
+        if not is_leader and inflight_slot is not None:
+            completed = inflight_slot.event.wait(timeout=self.deadline_seconds)
+            if not completed:
+                raise GeminiTimeoutError(
+                    "The AI analysis timed out while waiting for an identical request. Please try again."
+                )
+            if inflight_slot.result is not None:
+                return inflight_slot.result.model_copy(deep=True)
+            if inflight_slot.error is not None:
+                raise inflight_slot.error
+
+        try:
+            final_result = self._execute_analysis(request_text, analysis_type, mode_cfg)
+            if cache_key is not None:
+                with self._cache_lock:
+                    self._result_cache[cache_key] = final_result.model_copy(deep=True)
+                    if len(self._result_cache) > self._cache_max_entries:
+                        self._result_cache.popitem(last=False)
+            if inflight_slot is not None:
+                inflight_slot.result = final_result
+            return final_result
+        except Exception as exc:
+            if inflight_slot is not None:
+                inflight_slot.error = exc
+            raise
+        finally:
+            if is_leader and cache_key is not None and inflight_slot is not None:
+                with self._cache_lock:
+                    self._inflight.pop(cache_key, None)
+                inflight_slot.event.set()
+
+    def _execute_analysis(
+        self,
+        request_text: str,
+        analysis_type: str,
+        mode_cfg: dict,
+    ) -> AnalysisResult:
+        """Execute Gemini analysis and controlled correction retry within deadline."""
         deadline = time.monotonic() + self.deadline_seconds
         user_prompt = build_analysis_user_prompt(request_text, analysis_type=analysis_type)
         truncated_initial = False
@@ -79,6 +190,7 @@ class AnalysisService:
                 deadline,
                 max_output_tokens=mode_cfg["max_output_tokens"],
                 temperature=mode_cfg["temperature"],
+                seed=mode_cfg.get("seed", 42),
                 response_schema=AnalysisResult,
             )
             result, errors = self._parse_and_validate(raw_output, request_text)
@@ -110,6 +222,7 @@ class AnalysisService:
                 deadline,
                 max_output_tokens=retry_max_tokens,
                 temperature=mode_cfg["temperature"],
+                seed=mode_cfg.get("seed", 42),
                 response_schema=AnalysisResult,
             )
             retry_result, retry_errors = self._parse_and_validate(retry_output, request_text)

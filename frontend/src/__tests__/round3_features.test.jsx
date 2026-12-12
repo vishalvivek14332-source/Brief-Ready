@@ -9,6 +9,7 @@ import ProjectBriefPage from '../pages/ProjectBriefPage'
 const mockUseAnalysis = vi.fn()
 const mockExtractDocumentText = vi.fn()
 const mockExportProjectBrief = vi.fn()
+const mockAnalyzeClientRequest = vi.fn()
 
 vi.mock('../hooks/useAnalysis', () => ({
   useAnalysis: () => mockUseAnalysis(),
@@ -18,6 +19,7 @@ vi.mock('../services/api', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...actual,
+    analyzeClientRequest: (...args) => mockAnalyzeClientRequest(...args),
     extractDocumentText: (...args) => mockExtractDocumentText(...args),
     exportProjectBrief: (...args) => mockExportProjectBrief(...args),
   }
@@ -72,6 +74,7 @@ const CONFLICT_RECORD = {
 
 describe('Round 3 Features UI Integration', () => {
   beforeEach(() => {
+    mockAnalyzeClientRequest.mockReset()
     mockExtractDocumentText.mockReset()
     mockExportProjectBrief.mockReset()
   })
@@ -251,5 +254,85 @@ describe('Round 3 Features UI Integration', () => {
       expect(exportPdfBtn).not.toBeDisabled()
       expect(exportDocxBtn).not.toBeDisabled()
     })
+  })
+
+  it('prevents duplicate rapid submissions, preserves uploaded file & text on 502 error, and succeeds on Retry', async () => {
+    const setNewAnalysis = vi.fn().mockResolvedValue(CONFLICT_RECORD)
+    mockUseAnalysis.mockReturnValue({
+      setNewAnalysis,
+      uiSettings: { defaultAnalysisType: 'standard' },
+    })
+    mockExtractDocumentText.mockResolvedValue({
+      filename: 'campus.pdf',
+      file_type: 'pdf',
+      file_size: 4096,
+      character_count: 52,
+      extracted_text: 'Build a Smart Campus portal with student login.',
+      truncated: false,
+    })
+
+    let rejectFirst
+    mockAnalyzeClientRequest.mockImplementationOnce(
+      () =>
+        new Promise((_res, rej) => {
+          rejectFirst = rej
+        })
+    )
+    mockAnalyzeClientRequest.mockResolvedValueOnce(CONFLICT_RECORD.analysis)
+
+    render(
+      <MemoryRouter>
+        <NewAnalysisPage />
+      </MemoryRouter>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Upload File/i }))
+    const fileInput = document.querySelector('input[type="file"]')
+    const file = new File(['%PDF-1.4 campus'], 'campus.pdf', {
+      type: 'application/pdf',
+    })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+
+    await waitFor(() => {
+      expect(screen.getByText('campus.pdf')).toBeInTheDocument()
+    })
+
+    const submitBtn = screen.getByRole('button', { name: /Start Analysis/i })
+    fireEvent.click(submitBtn)
+    fireEvent.click(submitBtn)
+    fireEvent.click(submitBtn)
+
+    // Only one request sent despite 3 rapid clicks
+    expect(mockAnalyzeClientRequest).toHaveBeenCalledTimes(1)
+    expect(submitBtn).toBeDisabled()
+
+    // Simulate upstream 502 failure
+    rejectFirst({
+      response: {
+        status: 502,
+        data: {
+          error: 'AI service unavailable',
+          message:
+            'The Gemini AI service is temporarily busy due to high demand. Please wait a few seconds and try again.',
+        },
+      },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+    })
+    // Uploaded document metadata and extracted text remain preserved
+    expect(screen.getByText('campus.pdf')).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveValue(
+      'Build a Smart Campus portal with student login.'
+    )
+    expect(setNewAnalysis).not.toHaveBeenCalled()
+
+    // Click Retry Analysis -> succeeds and saves exactly once
+    fireEvent.click(screen.getByRole('button', { name: /Retry Analysis/i }))
+    await waitFor(() => {
+      expect(setNewAnalysis).toHaveBeenCalledTimes(1)
+    })
+    expect(mockAnalyzeClientRequest).toHaveBeenCalledTimes(2)
   })
 })

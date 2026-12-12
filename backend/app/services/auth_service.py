@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -60,7 +60,7 @@ class AuthService:
         """Create a new user with a securely hashed password."""
         normalized_email = email.strip().lower()
         password_hash = generate_password_hash(password)
-        created_at = datetime.now(timezone.utc).isoformat()
+        created_at = datetime.now(UTC).isoformat()
 
         try:
             with self.db.connect() as conn:
@@ -93,7 +93,7 @@ class AuthService:
 
         return self._to_public_user(row)
 
-    def get_user_by_id(self, user_id: int) -> Optional[dict]:
+    def get_user_by_id(self, user_id: int) -> dict | None:
         """Return safe public user data for an authenticated session."""
         with self.db.connect() as conn:
             row = conn.execute(

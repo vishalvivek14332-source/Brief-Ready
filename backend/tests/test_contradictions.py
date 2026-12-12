@@ -1,4 +1,5 @@
 from app.validators import validate_analysis_payload
+
 from tests.test_validator import CLEAR_CLIENT_REQUEST, _valid_payload
 
 STATIC_VS_POSTGRES_REQUEST = (

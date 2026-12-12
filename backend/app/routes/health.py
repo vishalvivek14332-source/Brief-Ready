@@ -1,8 +1,9 @@
+import httpx
+from config.settings import settings
 from flask import Blueprint, current_app, jsonify, session
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
-
-from config.settings import settings
 
 health_bp = Blueprint("health", __name__)
 
@@ -75,7 +76,15 @@ def test_gemini_connection():
             ),
             200,
         )
-    except Exception:
+    except (
+        genai_errors.APIError,
+        httpx.HTTPError,
+        TimeoutError,
+        ConnectionError,
+        OSError,
+        ValueError,
+        RuntimeError,
+    ):
         return (
             jsonify(
                 {

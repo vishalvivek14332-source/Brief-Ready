@@ -1,3 +1,6 @@
+PROMPT_VERSION = "2026-12-11-v3"
+SCHEMA_VERSION = "2026-12-11-v3"
+
 SYSTEM_PROMPT = """You are BriefReady, a senior software requirements analyst.
 Your sole responsibility is TRACEABLE REQUIREMENT ANALYSIS.
 
@@ -126,7 +129,8 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no commen
 ANALYSIS_MODE_CONFIGS = {
     "quick": {
         "max_output_tokens": 2048,
-        "temperature": 0.1,
+        "temperature": 0.0,
+        "seed": 42,
         "guidance": (
             "ANALYSIS MODE: QUICK\n"
             "- Focus on the essential, highest-impact requirements explicitly stated in the request.\n"
@@ -137,7 +141,8 @@ ANALYSIS_MODE_CONFIGS = {
     },
     "standard": {
         "max_output_tokens": 8192,
-        "temperature": 0.1,
+        "temperature": 0.0,
+        "seed": 42,
         "guidance": (
             "ANALYSIS MODE: STANDARD\n"
             "- Perform a complete, balanced requirement analysis extracting every distinct actionable requirement.\n"
@@ -146,7 +151,8 @@ ANALYSIS_MODE_CONFIGS = {
     },
     "deep": {
         "max_output_tokens": 16384,
-        "temperature": 0.1,
+        "temperature": 0.0,
+        "seed": 42,
         "guidance": (
             "ANALYSIS MODE: DEEP\n"
             "- Perform an exhaustive, granular analysis examining individual functional, non-functional, technical, and constraint details.\n"

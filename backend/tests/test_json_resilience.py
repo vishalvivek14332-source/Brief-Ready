@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from app.prompts import get_analysis_mode_config
 from app.schemas import AnalysisResult
 from app.services import (
@@ -13,7 +12,11 @@ from app.services import (
     GeminiTruncatedResponseError,
 )
 from app.validators import detect_incomplete_json, parse_json_response
-from tests.test_deep_evidence_verification import DETAILED_PROJECT_REQUEST, _atomic_payload
+
+from tests.test_deep_evidence_verification import (
+    DETAILED_PROJECT_REQUEST,
+    _atomic_payload,
+)
 
 
 def test_detect_incomplete_json_unterminated_string():
